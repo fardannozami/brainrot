@@ -163,11 +163,35 @@ func uninstall(args []string) int {
 		hookStop(s.Key)
 	}
 	if purge {
-		os.RemoveAll(cacheDir())
-		os.RemoveAll(confDir())
+		if err := purgeDataDir(cacheDir()); err != nil {
+			fmt.Println("cache tidak dihapus:", err)
+			return 1
+		}
+		if err := purgeDataDir(confDir()); err != nil {
+			fmt.Println("config tidak dihapus:", err)
+			return 1
+		}
 		fmt.Println("cache & config dihapus")
 	}
 	return 0
+}
+
+// purgeDataDir mencegah --purge menghapus direktori arbitrer ketika lokasi data
+// diarahkan melalui environment variable. Direktori data brainrot selalu berakhir
+// dengan basename "brainrot" (mis. ~/.cache/brainrot atau /tmp/brainrot).
+func purgeDataDir(path string) error {
+	clean, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return err
+	}
+	home, err := filepath.Abs(filepath.Clean(homeDir()))
+	if err != nil {
+		return err
+	}
+	if clean == string(filepath.Separator) || clean == home || filepath.Base(clean) != "brainrot" {
+		return fmt.Errorf("path tidak aman: %s (harus direktori bernama brainrot)", clean)
+	}
+	return os.RemoveAll(clean)
 }
 
 // selectAgents: nama yang disebut, atau (tanpa argumen) yang terdeteksi / semua.

@@ -86,6 +86,31 @@ func TestShellQuote(t *testing.T) {
 	}
 }
 
+func TestPurgeDataDirRefusesBroadPaths(t *testing.T) {
+	for _, path := range []string{"/", t.TempDir(), filepath.Dir(t.TempDir())} {
+		if err := purgeDataDir(path); err == nil {
+			t.Fatalf("purgeDataDir(%q) harus ditolak", path)
+		}
+	}
+}
+
+func TestPurgeDataDirAllowsBrainrotDir(t *testing.T) {
+	parent := t.TempDir()
+	path := filepath.Join(parent, "brainrot")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "marker"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := purgeDataDir(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("direktori brainrot belum dihapus: %v", err)
+	}
+}
+
 func TestStopWaitsForSubagents(t *testing.T) {
 	t.Setenv("BRAINROT_CACHE", t.TempDir())
 	t.Setenv("BRAINROT_CONFIG", t.TempDir())
