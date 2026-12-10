@@ -288,10 +288,17 @@ func installed(a Agent) bool {
 func opencodePlugin() string {
 	bin, _ := json.Marshal(exePath())
 	return `// brainrot: dipasang oleh "brainrot install". Hapus dengan "brainrot uninstall opencode".
+// Mendukung OpenCode v1 (server) dan v2 (setup + event stream).
 import { spawn } from "node:child_process"
 
 const BIN = ` + string(bin) + `
 const STOP = new Set(["session.idle", "session.error", "permission.updated", "permission.asked", "question.asked"])
+// v2: agent mulai/selesai kerja, atau butuh jawaban kamu (izin, form pertanyaan).
+const V2_START = new Set(["session.execution.started"])
+const V2_STOP = new Set([
+  "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",
+  "session.idle", "session.error", "permission.asked", "form.created",
+])
 
 function run(cmd, sessionID) {
   try {
@@ -301,7 +308,7 @@ function run(cmd, sessionID) {
   } catch {}
 }
 
-export const Brainrot = async () => {
+async function server() {
   run("warm")
   return {
     "chat.message": async (input) => run("start", input?.sessionID),
@@ -311,6 +318,57 @@ export const Brainrot = async () => {
       if (idle || STOP.has(event?.type)) run("stop", p.sessionID ?? p.info?.sessionID)
     },
   }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+export default {
+  id: "brainrot",
+  server,
+  async setup(ctx) {
+    // Loader v1 juga memanggil setup() tanpa API v2; v1 jalan lewat server().
+    if (typeof ctx?.event?.subscribe !== "function" || typeof ctx?.session?.get !== "function") return
+    run("warm")
+    const dir = ctx.location?.directory
+    const roots = new Map() // sessionID -> {root, dir}: subagent (child session) ikut jendela induknya
+    const info = async (id) => {
+      if (roots.has(id)) return roots.get(id)
+      let res = { root: id, dir: undefined }
+      try {
+        const r = await ctx.session.get({ sessionID: id })
+        const s = r?.data ?? r ?? {}
+        res = s.parentID ? { ...(await info(s.parentID)) } : { root: id, dir: s.location?.directory ?? s.directory }
+      } catch {}
+      roots.set(id, res)
+      return res
+    }
+    const ctrl = new AbortController()
+    ;(async () => {
+      while (!ctrl.signal.aborted) {
+        try {
+          for await (const ev of ctx.event.subscribe({ signal: ctrl.signal })) {
+            try {
+              const type = ev?.type ?? ""
+              const start = V2_START.has(type)
+              if (!start && !V2_STOP.has(type)) continue
+              const d = ev.data ?? ev.properties ?? {}
+              const id = d.sessionID ?? d.info?.id ?? d.session?.id
+              if (typeof id !== "string") continue
+              const s = await info(id)
+              // Event stream berlaku untuk semua folder; tiap instance plugin hanya mengurus foldernya.
+              const evDir = ev.location?.directory ?? s.dir
+              if (dir && evDir && evDir !== dir) continue
+              // Subagent selesai bukan berarti agent utama selesai.
+              if (s.root !== id && type.startsWith("session.execution.") && !start) continue
+              run(start ? "start" : "stop", s.root)
+            } catch {}
+          }
+        } catch {}
+        if (!ctrl.signal.aborted) await sleep(2000)
+      }
+    })()
+    return () => ctrl.abort()
+  },
 }
 `
 }
