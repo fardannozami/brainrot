@@ -57,6 +57,7 @@ const usage = `brainrot - nonton short video selama coding agent mikir
   volume <n|+n|-n>     atur volume jendela yang tayang (mis. 40, +10, -10)
   stats                statistik hari ini
   config               buat & tampilkan lokasi file config
+  version | -v         tampilkan versi (cek update otomatis kalau ada versi baru)
 
   start | stop | warm  dipakai hook (selalu diam, exit 0)
 `
@@ -67,6 +68,25 @@ func main() {
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
 	}
+	code := run(cmd, args)
+	// Command interaktif boleh menampilkan pemberitahuan update; hook & proses latar tidak.
+	if !silentCmd(cmd) {
+		notifyUpdate()
+	}
+	os.Exit(code)
+}
+
+// silentCmd: command yang dipanggil hook atau berjalan sebagai proses latar. Tidak
+// boleh menampilkan apa pun (termasuk pemberitahuan update) supaya agent tidak terganggu.
+func silentCmd(cmd string) bool {
+	switch cmd {
+	case "start", "stop", "substart", "substop", "warm", "fetch", "_run", "_updatecheck":
+		return true
+	}
+	return false
+}
+
+func run(cmd string, args []string) int {
 	switch cmd {
 	// Perintah hook: tidak boleh print apa pun dan selalu exit 0, supaya agent tidak terganggu.
 	case "start":
@@ -95,27 +115,30 @@ func main() {
 	case "volume", "vol":
 		setVolume(args)
 	case "fetch":
-		os.Exit(fetchAll(loadConfig(), true))
+		return fetchAll(loadConfig(), true)
 	case "stats":
 		showStats()
 	case "doctor":
-		os.Exit(doctor())
+		return doctor()
 	case "config":
 		showConfig()
 	case "install":
-		os.Exit(install(args))
+		return install(args)
 	case "uninstall":
-		os.Exit(uninstall(args))
+		return uninstall(args)
 	case "version", "--version", "-v":
-		fmt.Println("brainrot", version)
+		fmt.Println("brainrot", resolveVersion())
 	case "_run": // internal: proses detached yang menunggu delay lalu memutar video
 		if len(args) == 3 {
 			d, _ := strconv.Atoi(args[2])
 			runPlayer(args[0], args[1], d)
 		}
+	case "_updatecheck": // internal: cek versi terbaru di latar, tulis cache
+		runUpdateCheck()
 	default:
 		fmt.Print(usage)
 	}
+	return 0
 }
 
 func flagValue(args []string, name string) string {

@@ -117,6 +117,71 @@ func TestIPCPathUsesSessionToken(t *testing.T) {
 	}
 }
 
+func TestCompareVersions(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"1.2.0", "1.2.0", 0},
+		{"v1.2.0", "1.2.1", -1},
+		{"1.3.0", "1.2.9", 1},
+		{"1.2", "1.2.0", 0},
+		{"1.2.0-rc1", "1.2.0", 0},
+		{"2.0.0", "10.0.0", -1}, // harus numerik, bukan perbandingan string
+	}
+	for _, c := range cases {
+		if got := compareVersions(c.a, c.b); got != c.want {
+			t.Errorf("compareVersions(%q, %q) = %d, mau %d", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestParseVersion(t *testing.T) {
+	for in, want := range map[string][3]int{
+		"v1.2.3":      {1, 2, 3},
+		"1.2":         {1, 2, 0},
+		"dev":         {0, 0, 0},
+		"2.0.0-beta1": {2, 0, 0},
+	} {
+		if got := parseVersion(in); got != want {
+			t.Errorf("parseVersion(%q) = %v, mau %v", in, got, want)
+		}
+	}
+}
+
+func TestResolveVersionLDOverridesDev(t *testing.T) {
+	old := version
+	t.Cleanup(func() { version = old })
+	version = "v1.2.3"
+	if got := resolveVersion(); got != "1.2.3" {
+		t.Fatalf("resolveVersion() = %q, mau %q", got, "1.2.3")
+	}
+}
+
+func TestUpdateStateRoundTrip(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	want := updateState{
+		Latest: "1.4.0", URL: "https://example.test/rel",
+		CheckedAt: 100, LastTry: 200, NotifiedVersion: "1.4.0", NotifiedAt: 300,
+	}
+	writeUpdateState(want)
+	if got := readUpdateState(); got != want {
+		t.Fatalf("update state = %+v, mau %+v", got, want)
+	}
+}
+
+func TestUpdateCheckEnabled(t *testing.T) {
+	t.Setenv("BRAINROT_CONFIG", t.TempDir()) // tanpa file config -> default aktif
+	t.Setenv("BRAINROT_NO_UPDATE_CHECK", "")
+	if !updateCheckEnabled() {
+		t.Fatal("cek update harus aktif secara default")
+	}
+	t.Setenv("BRAINROT_NO_UPDATE_CHECK", "1")
+	if updateCheckEnabled() {
+		t.Fatal("BRAINROT_NO_UPDATE_CHECK harus mematikan cek update")
+	}
+}
+
 func TestStopWaitsForSubagents(t *testing.T) {
 	t.Setenv("BRAINROT_CACHE", t.TempDir())
 	t.Setenv("BRAINROT_CONFIG", t.TempDir())

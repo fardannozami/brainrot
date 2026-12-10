@@ -21,6 +21,7 @@ type Config struct {
 	Sources    []string // URL yt-dlp; kosong = feed pribadi, lalu defaultSources
 	// browser untuk feed pribadi: auto (default) | no | spec --cookies-from-browser, mis. "firefox:Profile 1"
 	CookiesBrowser string
+	UpdateCheck    bool // cek versi terbaru di GitHub & sarankan update
 }
 
 var defaultSources = []string{
@@ -53,6 +54,10 @@ mpv_opts =
 # channel di rekomendasi YouTube kamu. auto | no | browser[:profil], mis. firefox:Profile 1
 cookies_browser = auto
 
+# Cek versi terbaru di GitHub saat menjalankan command (di latar, tidak memperlambat)
+# dan tampilkan saran update kalau ada. yes | no (bisa juga: BRAINROT_NO_UPDATE_CHECK=1)
+update_check = yes
+
 # Sumber video tambahan (yt-dlp). Dipakai juga sebagai pengganti kalau feed pribadi gagal;
 # tanpa baris "source" pengganti-nya channel default (Fireship, ThePrimeTimeagen, ...).
 # Tab /shorts channel YouTube pasti vertikal. Bisa juga "ytsearch20:kata kunci".
@@ -61,13 +66,14 @@ cookies_browser = auto
 
 func defaultConfig() Config {
 	return Config{
-		Delay:      3,
-		Window:     "300x533-24+64",
-		Mute:       true,
-		Volume:     40,
-		MaxMinutes: 30,
-		MaxCacheMB: 500,
-		MaxHeight:  480,
+		Delay:       3,
+		Window:      "300x533-24+64",
+		Mute:        true,
+		Volume:      40,
+		MaxMinutes:  30,
+		MaxCacheMB:  500,
+		MaxHeight:   480,
+		UpdateCheck: true,
 	}
 }
 
@@ -126,6 +132,8 @@ func parseConfig(f *os.File, c *Config) {
 			c.MpvOpts = strings.Fields(v)
 		case "cookies_browser":
 			c.CookiesBrowser = v
+		case "update_check":
+			c.UpdateCheck = v == "yes" || v == "true" || v == "1" || v == "on"
 		case "source":
 			if v != "" {
 				sources = append(sources, v)

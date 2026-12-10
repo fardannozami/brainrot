@@ -127,6 +127,7 @@ brainrot toggle           buka/tutup manual
 brainrot fetch            download video sekarang
 brainrot stats            berapa video yang kamu tonton hari ini
 brainrot doctor           cek setup
+brainrot version | -v     versi terpasang (sarankan update kalau ada)
 brainrot uninstall        copot hook (--purge: ikut hapus cache & config)
 ```
 
@@ -145,6 +146,7 @@ max_height = 480
 local_dir =                # folder video sendiri (opsional)
 mpv_opts = --speed=1.2
 cookies_browser = auto     # auto | no | browser[:profil], mis. firefox:Profile 1
+update_check = yes         # cek versi terbaru di GitHub & sarankan update
 
 source = https://www.youtube.com/@Fireship/shorts
 source = ytsearch20:funny cat shorts
@@ -153,6 +155,24 @@ source = ytsearch20:funny cat shorts
 **Feed pribadi (default).** brainrot membaca cookies login YouTube dari browser kamu (Firefox, Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Safari, termasuk versi snap/flatpak), dimulai dari profil yang paling baru dipakai. Dari rekomendasi YouTube kamu diambil 8 channel, lalu diunduh shorts dari tab `/shorts` masing-masing. Kalau tidak ada profil yang login YouTube, brainrot pakai channel default. `brainrot doctor` menampilkan profil yang akan dicoba. Matikan dengan `cookies_browser = no`.
 
 Baris `source` selalu ikut diunduh dan menggantikan channel default. Setelah mengubah source, jalankan `brainrot fetch`.
+
+## Update
+
+brainrot mengecek versi terbaru di GitHub saat kamu menjalankan command interaktif (mis. `brainrot doctor`, `brainrot -v`). Pengecekan berjalan di latar dan disimpan di cache, jadi tidak memperlambat command. Kalau ada versi baru, muncul saran update (di stderr, jadi output command tetap bersih):
+
+```text
+Update brainrot tersedia: 0.2.0 -> 0.3.0
+  Update: curl -fsSL https://raw.githubusercontent.com/fardannozami/brainrot/main/install.sh | sh
+  Alternatif: go install github.com/fardannozami/brainrot@latest
+  Detail: https://github.com/fardannozami/brainrot/releases/tag/v0.3.0
+  Matikan cek otomatis: update_check = no
+```
+
+- Pengecekan jalan paling sering tiap 6 jam; pengingat untuk versi yang sama muncul paling sering sekali sehari.
+- `brainrot -v` menampilkan versi terpasang (diambil dari build info untuk `go install`).
+- Build `dev`/dirty (dari source tanpa tag rilis) tidak ikut mengecek karena tidak ada versi pembanding.
+- Hook agent (`start`, `stop`, `warm`, dst.) selalu diam dan tidak pernah menampilkan pemberitahuan ini.
+- Matikan lewat config `update_check = no` atau environment `BRAINROT_NO_UPDATE_CHECK=1`.
 
 ## Development
 

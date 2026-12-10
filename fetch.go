@@ -115,7 +115,14 @@ func pruneCache(maxMB int) {
 }
 
 // warm (hook SessionStart): refresh cache di background, paling sering sekali sehari.
+// Sekalian cek versi terbaru (diam-diam) supaya cache update tetap segar walau user
+// jarang menjalankan command interaktif.
 func warm() {
+	if updateCheckEnabled() {
+		if st := readUpdateState(); time.Now().Unix()-st.LastTry >= int64(updateRetry.Seconds()) {
+			spawnDetached("_updatecheck")
+		}
+	}
 	if fi, err := os.Stat(filepath.Join(cacheDir(), "last-fetch")); err == nil && time.Since(fi.ModTime()) < 24*time.Hour {
 		return
 	}
