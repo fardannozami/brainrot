@@ -1,5 +1,5 @@
 -- brainrot: hitung reels yang ditonton + scroll = ganti video.
-local opts = { count = "" }
+local opts = { count = "", seen = "" }
 require("mp.options").read_options(opts, "brainrot")
 
 local n = 0
@@ -10,6 +10,13 @@ mp.register_event("file-loaded", function()
   if f then
     f:write(n)
     f:close()
+  end
+  -- riwayat tontonan, dibaca brainrot untuk mendahulukan video yang belum ditonton
+  local path = mp.get_property("path")
+  local s = path and opts.seen ~= "" and io.open(opts.seen, "a")
+  if s then
+    s:write(path, "\n")
+    s:close()
   end
 end)
 

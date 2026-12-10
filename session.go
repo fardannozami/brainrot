@@ -352,7 +352,7 @@ func runPlayer(key, token string, delay int) {
 
 	cfg := loadConfig()
 	mpv, err := mpvPath()
-	list := playlist(cfg)
+	list := orderPlaylist(playlist(cfg), readSeen())
 	if err != nil || len(list) == 0 {
 		removeStateIf(key, token)
 		if len(list) == 0 {
@@ -376,12 +376,12 @@ func runPlayer(key, token string, delay int) {
 		"--no-terminal", "--ytdl=no", "--title=brainrot",
 		"--ontop", "--on-all-workspaces", "--keepaspect-window=no",
 		"--geometry=" + cfg.Window, "--force-window=yes",
-		"--loop-playlist=inf", "--shuffle", "--keep-open=no",
+		"--loop-playlist=inf", "--keep-open=no",
 		"--mute=" + yesNo(cfg.Mute), "--volume=" + strconv.Itoa(cfg.Volume), "--osd-font-size=22",
 		"--input-ipc-server=" + ipc,
 		"--input-conf=" + inputConf,
 		"--script=" + lua,
-		"--script-opts=brainrot-count=" + count,
+		"--script-opts=brainrot-count=" + count + ",brainrot-seen=" + seenLog(),
 		"--playlist=" + m3u,
 	}
 	if !x11 {

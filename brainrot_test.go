@@ -206,3 +206,32 @@ func TestStopWaitsForSubagents(t *testing.T) {
 		t.Fatal("permintaan izin harus selalu menutup jendela")
 	}
 }
+
+func TestOrderPlaylistUnseenFirst(t *testing.T) {
+	list := []string{"a", "b", "c", "d", "e"}
+	seen := map[string]int{"a": 3, "c": 1, "e": 2}
+	got := orderPlaylist(list, seen)
+	if len(got) != 5 {
+		t.Fatalf("panjang salah: %v", got)
+	}
+	fresh := map[string]bool{got[0]: true, got[1]: true}
+	if !fresh["b"] || !fresh["d"] {
+		t.Fatalf("video belum ditonton harus di depan: %v", got)
+	}
+	if got[2] != "c" || got[3] != "e" || got[4] != "a" {
+		t.Fatalf("video yang sudah ditonton harus urut paling lama dulu: %v", got)
+	}
+}
+
+func TestCompactSeen(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	os.WriteFile(seenLog(), []byte("a\nb\ngone\na\n"), 0o644)
+	compactSeen([]string{"a", "b", "c"})
+	b, _ := os.ReadFile(seenLog())
+	if string(b) != "b\na\n" {
+		t.Fatalf("seen.log salah: %q", b)
+	}
+	if n := unseenCount([]string{"a", "b", "c"}); n != 1 {
+		t.Fatalf("unseen = %d, mau 1", n)
+	}
+}

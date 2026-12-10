@@ -45,7 +45,7 @@ func fetchAll(cfg Config, verbose bool) int {
 			chans = chans[:8]
 		}
 		for _, ch := range chans {
-			download(ytdlp, cfg, ch+"/shorts", 4, verbose)
+			download(ytdlp, cfg, ch+"/shorts", 10, verbose)
 		}
 	}
 	sources := cfg.Sources
@@ -56,6 +56,7 @@ func fetchAll(cfg Config, verbose bool) int {
 		download(ytdlp, cfg, src, 15, verbose)
 	}
 	pruneCache(cfg.MaxCacheMB)
+	compactSeen(playlist(cfg))
 	n := len(playlist(Config{}))
 	if n > 0 {
 		touch(filepath.Join(cacheDir(), "last-fetch"))
@@ -114,7 +115,14 @@ func pruneCache(maxMB int) {
 	}
 }
 
-// warm (hook SessionStart): refresh cache di background, paling sering sekali sehari.
+const (
+	fetchInterval = 6 * time.Hour // refresh rutin
+	fetchMinGap   = time.Hour     // jeda minimal kalau stok video baru menipis
+	minUnseen     = 15            // di bawah ini dianggap menipis
+)
+
+// warm (hook SessionStart): refresh cache di background tiap fetchInterval, atau lebih
+// cepat (paling sering tiap fetchMinGap) kalau video yang belum ditonton tinggal sedikit.
 // Sekalian cek versi terbaru (diam-diam) supaya cache update tetap segar walau user
 // jarang menjalankan command interaktif.
 func warm() {
@@ -123,8 +131,11 @@ func warm() {
 			spawnDetached("_updatecheck")
 		}
 	}
-	if fi, err := os.Stat(filepath.Join(cacheDir(), "last-fetch")); err == nil && time.Since(fi.ModTime()) < 24*time.Hour {
-		return
+	if fi, err := os.Stat(filepath.Join(cacheDir(), "last-fetch")); err == nil {
+		age := time.Since(fi.ModTime())
+		if age < fetchMinGap || (age < fetchInterval && unseenCount(playlist(loadConfig())) >= minUnseen) {
+			return
+		}
 	}
 	spawnDetached("fetch")
 }
