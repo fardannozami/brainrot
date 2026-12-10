@@ -56,6 +56,62 @@ Cek semuanya dengan `brainrot doctor`.
 - Jaga-jaga kalau hook tutup tidak datang (misalnya kamu tekan Esc), jendela tutup sendiri setelah `max_minutes`. Kamu juga bisa menutupnya dengan `q`.
 - Saat sesi dimulai, cache video di-refresh di background paling sering sekali sehari.
 
+## Struktur kode
+
+Brainrot sengaja dibuat sebagai satu binary Go tanpa framework. Semua file berada di
+package `main`, sedangkan `assets/` berisi script mpv yang di-embed ke dalam binary
+saat build.
+
+```text
+.
+├── main.go             # entry point, routing command, lokasi config/cache
+├── config.go           # Config, default, dan parser file config
+├── install.go          # deteksi agent, install/uninstall/merge hook, doctor
+├── session.go          # state sesi, lifecycle hook, runner mpv, IPC, playlist
+├── fetch.go            # yt-dlp, feed pribadi, download, dan pruning cache
+├── cookies.go          # pencarian profil browser dan cookies YouTube
+├── stats.go            # pencatatan dan tampilan statistik tontonan
+├── proc_unix.go        # proses detached, PID, dan Unix socket untuk Unix
+├── proc_windows.go     # implementasi proses/PID/IPC untuk Windows
+├── brainrot_test.go    # unit test parser, hook, session, dan subagent
+├── assets/
+│   ├── brainrot.lua    # script mpv untuk playlist, overlay, dan event player
+│   └── input.conf      # mapping keyboard/scroll di mpv
+├── install.sh          # installer Linux/macOS
+└── install.ps1         # installer Windows
+```
+
+### Alur runtime
+
+1. `brainrot install` memakai daftar agent di `install.go` untuk memasang hook pada
+   event yang tersedia. Hook milik pengguna tetap dipertahankan dan hanya hook
+   brainrot yang dikelola.
+2. Saat event mulai diterima, hook menjalankan `brainrot start`. `session.go`
+   membuat file state berdasarkan session key lalu menyalakan runner detached.
+3. Runner menunggu `delay` detik. Jika agent masih sibuk, runner menjalankan mpv
+   dengan asset Lua dan playlist dari cache. Jika agent selesai sebelum timer habis,
+   state dihapus sehingga tidak ada jendela yang muncul.
+4. Event berhenti menjalankan `brainrot stop`. Runner memantau file state dan
+   menutup mpv ketika file itu hilang. Perintah seperti `next`, `mute`, dan `pause`
+   dikirim ke mpv melalui IPC.
+5. `brainrot warm` memanggil `fetch.go` secara detached paling banyak sekali sehari.
+   `yt-dlp` mengisi cache video, lalu cache dipangkas sesuai `max_cache_mb`.
+
+### Pembagian tanggung jawab
+
+- `main.go` hanya mengarahkan command CLI dan menyediakan path runtime.
+- `install.go` menangani perbedaan format hook Claude Code, Codex, Command Code,
+  dan OpenCode.
+- `session.go` menangani isolasi antar-sesi, subagent background, timeout, dan
+  komunikasi dengan player.
+- `fetch.go` dan `cookies.go` menangani sumber video; pemutaran tetap didelegasikan
+  ke executable `mpv` yang terpasang di sistem.
+- `proc_unix.go` dan `proc_windows.go` memakai API platform masing-masing, sehingga
+  logika utama tetap sama di Linux, macOS, dan Windows.
+
+Untuk mulai membaca kode, urutan yang paling mudah adalah `main.go` → `install.go`
+→ `session.go`, lalu lanjut ke `fetch.go` dan `config.go`.
+
 ## Kontrol
 
 Scroll di atas jendela untuk ganti video (satu gesture = satu video, tanpa pindah fokus). Setelah jendela diklik: `j`/`k` next/prev, `m` mute, `spasi` pause, `q` tutup.
@@ -85,12 +141,15 @@ max_cache_mb = 500
 max_height = 480
 local_dir =                # folder video sendiri (opsional)
 mpv_opts = --volume=60
+cookies_browser = auto     # auto | no | browser[:profil], mis. firefox:Profile 1
 
 source = https://www.youtube.com/@Fireship/shorts
 source = ytsearch20:funny cat shorts
 ```
 
-Kalau ada baris `source`, daftar default diganti. Setelah mengubah source, jalankan `brainrot fetch`.
+**Feed pribadi (default).** brainrot membaca cookies login YouTube dari browser kamu (Firefox, Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Safari, termasuk versi snap/flatpak), dimulai dari profil yang paling baru dipakai. Dari rekomendasi YouTube kamu diambil 8 channel, lalu diunduh shorts dari tab `/shorts` masing-masing. Kalau tidak ada profil yang login YouTube, brainrot pakai channel default. `brainrot doctor` menampilkan profil yang akan dicoba. Matikan dengan `cookies_browser = no`.
+
+Baris `source` selalu ikut diunduh dan menggantikan channel default. Setelah mengubah source, jalankan `brainrot fetch`.
 
 ## Development
 
@@ -103,6 +162,6 @@ Untuk rilis, push tag `v*`. GitHub Actions + GoReleaser akan membuat binary untu
 
 ## Disclaimer
 
-Sumber video adalah YouTube lewat `yt-dlp` dan folder lokal kamu, tanpa scraping TikTok atau Instagram. Isi video milik pembuatnya. Tanggung jawab penggunaan, termasuk soal ToS YouTube, ada di kamu.
+Sumber video adalah YouTube lewat `yt-dlp` dan folder lokal kamu. Cookies browser hanya dibaca lokal oleh `yt-dlp` dan dikirim ke YouTube, tidak disimpan brainrot, tanpa scraping TikTok atau Instagram. Isi video milik pembuatnya. Tanggung jawab penggunaan, termasuk soal ToS YouTube, ada di kamu.
 
 Terinspirasi dari [reelwait](https://github.com/yeheskieltame/reelwait).
