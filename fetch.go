@@ -35,24 +35,25 @@ func fetchAll(cfg Config, verbose bool) int {
 	f.Close()
 	defer os.Remove(lock)
 
-	h := strconv.Itoa(cfg.MaxHeight)
-	for _, src := range cfg.Sources {
+	// Feed pribadi dulu; kalau tidak ada browser yang login, pakai source dari config/default.
+	spec, chans := personalChannels(ytdlp, cookieSpecs(cfg), verbose)
+	if len(chans) > 0 {
 		if verbose {
-			fmt.Println("fetch:", src)
+			fmt.Printf("feed pribadi: %d channel dari %s\n", len(chans), spec)
 		}
-		cmd := exec.Command(ytdlp, "--quiet", "--no-warnings",
-			"-f", "b[height<="+h+"][ext=mp4]/bv*[height<="+h+"]+ba/b[height<="+h+"]",
-			"--merge-output-format", "mp4",
-			"--match-filter", "duration < 90 & !is_live & aspect_ratio <? 1",
-			"--download-archive", filepath.Join(cacheDir(), "archive.txt"),
-			"--max-downloads", "15",
-			"-P", "temp:"+filepath.Join(cacheDir(), "tmp"),
-			"-o", filepath.Join(videosDir(), "%(id)s.%(ext)s"),
-			src)
-		if verbose {
-			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if len(chans) > 8 {
+			chans = chans[:8]
 		}
-		cmd.Run() // --max-downloads keluar dengan kode 101; source gagal tidak menghentikan yang lain
+		for _, ch := range chans {
+			download(ytdlp, cfg, ch+"/shorts", 4, verbose)
+		}
+	}
+	sources := cfg.Sources
+	if len(sources) == 0 && len(chans) == 0 {
+		sources = defaultSources
+	}
+	for _, src := range sources {
+		download(ytdlp, cfg, src, 15, verbose)
 	}
 	pruneCache(cfg.MaxCacheMB)
 	n := len(playlist(Config{}))
@@ -63,6 +64,27 @@ func fetchAll(cfg Config, verbose bool) int {
 		fmt.Printf("cache: %d video di %s\n", n, videosDir())
 	}
 	return 0
+}
+
+// download mengunduh maksimal max short video dari src.
+func download(ytdlp string, cfg Config, src string, max int, verbose bool) {
+	if verbose {
+		fmt.Println("fetch:", src)
+	}
+	h := strconv.Itoa(cfg.MaxHeight)
+	cmd := exec.Command(ytdlp, "--quiet", "--no-warnings",
+		"-f", "b[height<="+h+"][ext=mp4]/bv*[height<="+h+"]+ba/b[height<="+h+"]",
+		"--merge-output-format", "mp4",
+		"--match-filter", "duration < 90 & !is_live & aspect_ratio <? 1",
+		"--download-archive", filepath.Join(cacheDir(), "archive.txt"),
+		"--max-downloads", strconv.Itoa(max),
+		"-P", "temp:"+filepath.Join(cacheDir(), "tmp"),
+		"-o", filepath.Join(videosDir(), "%(id)s.%(ext)s"),
+		src)
+	if verbose {
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	}
+	cmd.Run() // --max-downloads keluar dengan kode 101; source gagal tidak menghentikan yang lain
 }
 
 // pruneCache menghapus video paling lama sampai ukuran cache di bawah batas.

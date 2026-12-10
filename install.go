@@ -361,6 +361,11 @@ func doctor() int {
 	} else {
 		fmt.Printf("ok    cache %d video (%s)\n", n, videosDir())
 	}
+	if specs := cookieSpecs(loadConfig()); len(specs) > 0 {
+		fmt.Printf("info  feed pribadi: cookies dicoba dari %s (+%d profil lain)\n", specs[0], len(specs)-1)
+	} else {
+		fmt.Println("info  feed pribadi: tidak ada cookies browser, pakai source dari config/default")
+	}
 	fmt.Println("info  config:", configPath())
 	return code
 }

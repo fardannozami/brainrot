@@ -17,7 +17,9 @@ type Config struct {
 	MaxHeight  int      // resolusi download
 	LocalDir   string   // folder video sendiri (opsional)
 	MpvOpts    []string // opsi mpv tambahan
-	Sources    []string // URL yt-dlp
+	Sources    []string // URL yt-dlp; kosong = feed pribadi, lalu defaultSources
+	// browser untuk feed pribadi: auto (default) | no | spec --cookies-from-browser, mis. "firefox:Profile 1"
+	CookiesBrowser string
 }
 
 var defaultSources = []string{
@@ -43,7 +45,13 @@ local_dir =
 # opsi mpv tambahan, mis. --volume=60
 mpv_opts =
 
-# Sumber video (yt-dlp). Tulis satu atau lebih baris "source" untuk mengganti default.
+# Feed pribadi: cookies login YouTube dibaca dari browser (Firefox, Chrome, Brave, Edge,
+# Safari, dll.; profil yang paling baru dipakai dicoba duluan), lalu shorts diambil dari
+# channel di rekomendasi YouTube kamu. auto | no | browser[:profil], mis. firefox:Profile 1
+cookies_browser = auto
+
+# Sumber video tambahan (yt-dlp). Dipakai juga sebagai pengganti kalau feed pribadi gagal;
+# tanpa baris "source" pengganti-nya channel default (Fireship, ThePrimeTimeagen, ...).
 # Tab /shorts channel YouTube pasti vertikal. Bisa juga "ytsearch20:kata kunci".
 # source = https://www.youtube.com/@Fireship/shorts
 `
@@ -56,7 +64,6 @@ func defaultConfig() Config {
 		MaxMinutes: 30,
 		MaxCacheMB: 500,
 		MaxHeight:  480,
-		Sources:    defaultSources,
 	}
 }
 
@@ -110,6 +117,8 @@ func parseConfig(f *os.File, c *Config) {
 			c.LocalDir = expandHome(v)
 		case "mpv_opts":
 			c.MpvOpts = strings.Fields(v)
+		case "cookies_browser":
+			c.CookiesBrowser = v
 		case "source":
 			if v != "" {
 				sources = append(sources, v)
