@@ -111,6 +111,12 @@ func TestPurgeDataDirAllowsBrainrotDir(t *testing.T) {
 	}
 }
 
+func TestIPCPathUsesSessionToken(t *testing.T) {
+	if a, b := ipcPath("session", "token-a"), ipcPath("session", "token-b"); a == b {
+		t.Fatalf("IPC path tidak boleh sama untuk token berbeda: %q", a)
+	}
+}
+
 func TestStopWaitsForSubagents(t *testing.T) {
 	t.Setenv("BRAINROT_CACHE", t.TempDir())
 	t.Setenv("BRAINROT_CONFIG", t.TempDir())

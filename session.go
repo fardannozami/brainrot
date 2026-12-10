@@ -48,13 +48,16 @@ func readStateFile(p string) (State, bool) {
 func readState(key string) (State, bool) { return readStateFile(statePath(key)) }
 
 func writeState(s State) error {
-	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(stateDir(), 0o700); err != nil {
 		return err
 	}
 	b, _ := json.Marshal(s)
 	p := statePath(s.Key)
 	tmp := p + "." + strconv.Itoa(os.Getpid()) + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, p)
@@ -238,7 +241,10 @@ func toggle() {
 	fmt.Println("brainrot dibuka (tutup: brainrot toggle, atau q di jendela)")
 }
 
-func ipcLatest(cmd ...string) {
+func ipcLatest(cmd ...string) { ipcLatestAll(cmd) }
+
+// ipcLatestAll mengirim beberapa perintah ke jendela yang paling baru dibuka.
+func ipcLatestAll(cmds ...[]string) {
 	var best State
 	for _, s := range allStates() {
 		if s.IPC != "" && s.MpvPid != 0 && pidAlive(s.MpvPid) && s.Started > best.Started {
@@ -249,7 +255,9 @@ func ipcLatest(cmd ...string) {
 		fmt.Println("tidak ada jendela brainrot yang terbuka")
 		return
 	}
-	ipcSend(best.IPC, cmd...)
+	for _, c := range cmds {
+		ipcSend(best.IPC, c...)
+	}
 }
 
 // setVolume: "40" set langsung, "+10"/"-10" relatif; suara otomatis di-unmute.
@@ -264,12 +272,11 @@ func setVolume(args []string) {
 		fmt.Println("volume harus angka, mis. 40, +10, -10")
 		return
 	}
+	vol := []string{"set", "volume", strconv.Itoa(min(max(n, 0), 100))}
 	if strings.HasPrefix(v, "+") || strings.HasPrefix(v, "-") {
-		ipcLatest("add", "volume", strconv.Itoa(n))
-	} else {
-		ipcLatest("set", "volume", strconv.Itoa(min(max(n, 0), 100)))
+		vol = []string{"add", "volume", strconv.Itoa(n)}
 	}
-	ipcLatest("set", "mute", "no")
+	ipcLatestAll(vol, []string{"set", "mute", "no"})
 }
 
 func ipcSend(path string, cmd ...string) {
@@ -282,13 +289,46 @@ func ipcSend(path string, cmd ...string) {
 	w.Write(append(b, '\n'))
 }
 
-func ipcPath(key string) string {
-	if runtime.GOOS == "windows" {
-		return `\\.\pipe\brainrot-` + fileID(key)
+// ipcGet membaca satu property mpv; "" kalau gagal (mis. Windows, pipe write-only).
+func ipcGet(path, prop string) string {
+	w, err := ipcDial(path)
+	if err != nil {
+		return ""
 	}
-	p := filepath.Join(stateDir(), fileID(key)+".sock")
+	defer w.Close()
+	r, ok := w.(io.Reader)
+	if !ok {
+		return ""
+	}
+	if c, ok := w.(interface{ SetDeadline(time.Time) error }); ok {
+		c.SetDeadline(time.Now().Add(time.Second))
+	}
+	b, _ := json.Marshal(map[string][]string{"command": {"get_property", prop}})
+	if _, err := w.Write(append(b, '\n')); err != nil {
+		return ""
+	}
+	dec := json.NewDecoder(r)
+	for {
+		var m map[string]any
+		if dec.Decode(&m) != nil {
+			return ""
+		}
+		if _, ok := m["error"]; ok { // baris lain adalah event mpv
+			return fmt.Sprint(m["data"])
+		}
+	}
+}
+
+// ipcPath memakai token sesi sebagai capability token. Nama socket tidak lagi
+// dapat ditebak hanya dari session key.
+func ipcPath(key, token string) string {
+	id := fileID(key + "\x00" + token)
+	if runtime.GOOS == "windows" {
+		return `\\.\pipe\brainrot-` + id
+	}
+	p := filepath.Join(stateDir(), id+".sock")
 	if len(p) > 100 { // batas path unix socket (104 di macOS, 108 di Linux)
-		p = filepath.Join(os.TempDir(), "brainrot-"+fileID(key)+".sock")
+		p = filepath.Join(os.TempDir(), "brainrot-"+id+".sock")
 	}
 	return p
 }
@@ -330,10 +370,11 @@ func runPlayer(key, token string, delay int) {
 	defer os.Remove(count)
 	lua, inputConf := writeAssets()
 
-	ipc := ipcPath(key)
+	ipc := ipcPath(key, token)
+	env, x11 := mpvEnv()
 	args := []string{
 		"--no-terminal", "--ytdl=no", "--title=brainrot",
-		"--ontop", "--no-border", "--on-all-workspaces", "--keepaspect-window=no",
+		"--ontop", "--on-all-workspaces", "--keepaspect-window=no",
 		"--geometry=" + cfg.Window, "--force-window=yes",
 		"--loop-playlist=inf", "--shuffle", "--keep-open=no",
 		"--mute=" + yesNo(cfg.Mute), "--volume=" + strconv.Itoa(cfg.Volume), "--osd-font-size=22",
@@ -343,14 +384,33 @@ func runPlayer(key, token string, delay int) {
 		"--script-opts=brainrot-count=" + count,
 		"--playlist=" + m3u,
 	}
+	if !x11 {
+		args = append(args, "--no-border")
+	}
 	args = append(args, platformMpvArgs(mpv)...)
 	args = append(args, cfg.MpvOpts...)
 
 	cmd := exec.Command(mpv, args...)
-	cmd.Env = mpvEnv()
+	cmd.Env = env
 	if cmd.Start() != nil {
 		removeStateIf(key, token)
 		return
+	}
+	if !secureIPCPath(ipc) {
+		cmd.Process.Kill()
+		cmd.Wait()
+		removeStateIf(key, token)
+		return
+	}
+	if x11 {
+		go func() { // border dimatikan setelah jendela tampil; sebelum itu mpv ikut hang
+			for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(150 * time.Millisecond) {
+				if ipcGet(ipc, "vo-configured") == "true" {
+					ipcSend(ipc, "set", "border", "no")
+					return
+				}
+			}
+		}()
 	}
 	started := time.Now()
 	if s, ok := readState(key); ok && s.Token == token {
@@ -420,11 +480,13 @@ func platformMpvArgs(mpv string) []string {
 
 // mpvEnv: di Wayland, --ontop dan posisi --geometry diabaikan compositor (tidak ada
 // protokolnya). Kalau XWayland tersedia, mpv dipaksa ke X11 dengan menyembunyikan
-// WAYLAND_DISPLAY, supaya jendela tetap di atas dan nempel di pojok.
-func mpvEnv() []string {
-	env := os.Environ()
+// WAYLAND_DISPLAY, supaya jendela tetap di atas dan nempel di pojok. x11 = true berarti
+// --no-border tidak boleh dipakai saat start: di XWayland (KWin) mpv 0.42 jadi hang
+// (IPC dan input tidak dilayani), jadi border dimatikan lewat IPC setelah mpv jalan.
+func mpvEnv() (env []string, x11 bool) {
+	env = os.Environ()
 	if runtime.GOOS != "linux" || os.Getenv("WAYLAND_DISPLAY") == "" || os.Getenv("DISPLAY") == "" {
-		return env
+		return env, false
 	}
 	out := env[:0:0]
 	for _, kv := range env {
@@ -432,7 +494,7 @@ func mpvEnv() []string {
 			out = append(out, kv)
 		}
 	}
-	return out
+	return out, true
 }
 
 func playlist(cfg Config) []string {

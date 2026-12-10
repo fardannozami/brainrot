@@ -55,3 +55,7 @@ func pidAlive(pid int) bool {
 func ipcDial(path string) (io.WriteCloser, error) {
 	return os.OpenFile(path, os.O_WRONLY, 0)
 }
+
+// mpv membuat named pipe sendiri; token acak pada nama pipe menjadi capability
+// token karena permission pipe tidak dapat diatur lewat os.Chmod.
+func secureIPCPath(path string) bool { return true }

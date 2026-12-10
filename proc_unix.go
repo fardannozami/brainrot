@@ -37,3 +37,13 @@ func pidAlive(pid int) bool {
 func ipcDial(path string) (io.WriteCloser, error) {
 	return net.DialTimeout("unix", path, 300*time.Millisecond)
 }
+
+func secureIPCPath(path string) bool {
+	for i := 0; i < 20; i++ {
+		if err := os.Chmod(path, 0o600); err == nil {
+			return true
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return false
+}
