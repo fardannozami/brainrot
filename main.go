@@ -54,6 +54,7 @@ const usage = `brainrot - nonton short video selama coding agent mikir
   play | toggle        buka/tutup jendela manual
   next | prev          ganti video
   mute | pause         toggle suara / pause
+  volume <n|+n|-n>     atur volume jendela yang tayang (mis. 40, +10, -10)
   stats                statistik hari ini
   config               buat & tampilkan lokasi file config
 
@@ -91,6 +92,8 @@ func main() {
 		ipcLatest("cycle", "mute")
 	case "pause":
 		ipcLatest("cycle", "pause")
+	case "volume", "vol":
+		setVolume(args)
 	case "fetch":
 		os.Exit(fetchAll(loadConfig(), true))
 	case "stats":

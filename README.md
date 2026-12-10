@@ -122,6 +122,7 @@ Dari terminal (di Claude Code bisa pakai `! brainrot next`):
 ```
 brainrot next | prev      ganti video
 brainrot mute | pause     toggle suara / pause
+brainrot volume 40        atur volume (bisa juga +10 / -10)
 brainrot toggle           buka/tutup manual
 brainrot fetch            download video sekarang
 brainrot stats            berapa video yang kamu tonton hari ini
@@ -137,11 +138,12 @@ Jalankan `brainrot config` untuk membuat file config dan melihat lokasinya (`~/.
 delay = 8                  # detik sebelum jendela muncul
 window = 300x533-24+64     # ukuran & posisi (mpv --geometry): pojok kanan atas
 mute = yes
+volume = 60                # 0-100
 max_minutes = 30
 max_cache_mb = 500
 max_height = 480
 local_dir =                # folder video sendiri (opsional)
-mpv_opts = --volume=60
+mpv_opts = --speed=1.2
 cookies_browser = auto     # auto | no | browser[:profil], mis. firefox:Profile 1
 
 source = https://www.youtube.com/@Fireship/shorts

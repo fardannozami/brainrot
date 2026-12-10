@@ -12,6 +12,7 @@ type Config struct {
 	Delay      int      // detik agent harus sibuk sebelum jendela muncul
 	Window     string   // mpv --geometry
 	Mute       bool     // mulai tanpa suara
+	Volume     int      // volume awal 0-100
 	MaxMinutes int      // jendela tutup sendiri setelah sekian menit (jaga-jaga hook stop tidak datang)
 	MaxCacheMB int      // batas ukuran cache video
 	MaxHeight  int      // resolusi download
@@ -32,17 +33,19 @@ var defaultSources = []string{
 const defaultConfigText = `# brainrot config. Baris diawali # diabaikan, key yang tidak ditulis pakai default.
 
 # detik agent harus sibuk sebelum jendela muncul
-delay = 8
+delay = 3
 # ukuran & posisi jendela (format mpv --geometry). -24+64 = 24px dari kanan, 64px dari atas
 window = 300x533-24+64
 mute = yes
+# volume awal 0-100 (ubah saat tayang: brainrot volume 40 / +10 / -10)
+volume = 60
 # jaga-jaga: jendela tutup sendiri setelah sekian menit
 max_minutes = 30
 max_cache_mb = 500
 max_height = 480
 # folder video lokal (opsional)
 local_dir =
-# opsi mpv tambahan, mis. --volume=60
+# opsi mpv tambahan, mis. --speed=1.2
 mpv_opts =
 
 # Feed pribadi: cookies login YouTube dibaca dari browser (Firefox, Chrome, Brave, Edge,
@@ -58,9 +61,10 @@ cookies_browser = auto
 
 func defaultConfig() Config {
 	return Config{
-		Delay:      8,
+		Delay:      3,
 		Window:     "300x533-24+64",
 		Mute:       true,
+		Volume:     40,
 		MaxMinutes: 30,
 		MaxCacheMB: 500,
 		MaxHeight:  480,
@@ -107,6 +111,9 @@ func parseConfig(f *os.File, c *Config) {
 			}
 		case "mute":
 			c.Mute = v == "yes" || v == "true" || v == "1" || v == "on"
+		case "volume":
+			atoi(&c.Volume)
+			c.Volume = min(c.Volume, 100)
 		case "max_minutes":
 			atoi(&c.MaxMinutes)
 		case "max_cache_mb":

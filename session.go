@@ -252,6 +252,26 @@ func ipcLatest(cmd ...string) {
 	ipcSend(best.IPC, cmd...)
 }
 
+// setVolume: "40" set langsung, "+10"/"-10" relatif; suara otomatis di-unmute.
+func setVolume(args []string) {
+	if len(args) != 1 {
+		fmt.Println("pakai: brainrot volume <0-100 | +n | -n>")
+		return
+	}
+	v := args[0]
+	n, err := strconv.Atoi(strings.TrimPrefix(v, "+"))
+	if err != nil {
+		fmt.Println("volume harus angka, mis. 40, +10, -10")
+		return
+	}
+	if strings.HasPrefix(v, "+") || strings.HasPrefix(v, "-") {
+		ipcLatest("add", "volume", strconv.Itoa(n))
+	} else {
+		ipcLatest("set", "volume", strconv.Itoa(min(max(n, 0), 100)))
+	}
+	ipcLatest("set", "mute", "no")
+}
+
 func ipcSend(path string, cmd ...string) {
 	b, _ := json.Marshal(map[string][]string{"command": cmd})
 	w, err := ipcDial(path)
@@ -316,7 +336,7 @@ func runPlayer(key, token string, delay int) {
 		"--ontop", "--no-border", "--on-all-workspaces", "--keepaspect-window=no",
 		"--geometry=" + cfg.Window, "--force-window=yes",
 		"--loop-playlist=inf", "--shuffle", "--keep-open=no",
-		"--mute=" + yesNo(cfg.Mute), "--osd-font-size=22",
+		"--mute=" + yesNo(cfg.Mute), "--volume=" + strconv.Itoa(cfg.Volume), "--osd-font-size=22",
 		"--input-ipc-server=" + ipc,
 		"--input-conf=" + inputConf,
 		"--script=" + lua,
