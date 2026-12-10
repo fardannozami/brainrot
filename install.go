@@ -33,14 +33,17 @@ func agents() []Agent {
 	opencode := filepath.Join(env("XDG_CONFIG_HOME", filepath.Join(home, ".config")), "opencode")
 	return []Agent{
 		{"claude", claude, filepath.Join(claude, "settings.json"), map[string]string{
-			"SessionStart": "warm", "UserPromptSubmit": "start",
+			// PostToolUse: setelah izin disetujui agent lanjut kerja, jendela dibuka lagi
+			// (start diabaikan selama jendela masih menunggu/tayang).
+			"SessionStart": "warm", "UserPromptSubmit": "start", "PostToolUse": "start",
 			"Stop": "stop", "StopFailure": "stop", "Notification": "stop", "SessionEnd": "stop",
 			// Subagent background masih jalan setelah Stop ("Waiting for N background agents"):
 			// dicatat supaya Stop tidak menutup jendela selama masih ada yang kerja.
 			"SubagentStart": "substart", "SubagentStop": "substop",
 		}},
 		{"codex", codex, filepath.Join(codex, "hooks.json"), map[string]string{
-			"SessionStart": "warm", "UserPromptSubmit": "start", "Stop": "stop", "PermissionRequest": "stop",
+			"SessionStart": "warm", "UserPromptSubmit": "start", "PostToolUse": "start",
+			"Stop": "stop", "PermissionRequest": "stop",
 		}},
 		// Command Code belum punya event UserPromptSubmit: tool call pertama yang memulai timer
 		// (start berikutnya diabaikan selama jendela masih menunggu/tayang).
@@ -62,7 +65,23 @@ func exePath() string {
 	return filepath.ToSlash(exe) // garis miring maju jalan di cmd, PowerShell, maupun bash
 }
 
-func hookCommand(sub string) string { return fmt.Sprintf(`"%s" %s`, exePath(), sub) }
+// hookCommand membungkus path executable sesuai shell yang dipakai hook agent.
+// Hook command dieksekusi sebagai string oleh agent, jadi double-quote biasa tidak
+// cukup: path dapat mengandung karakter shell seperti `"`, `$()` atau `;`.
+func hookCommand(sub string) string {
+	return fmt.Sprintf("%s %s", shellQuote(exePath()), sub)
+}
+
+func shellQuote(s string) string {
+	if runtime.GOOS == "windows" {
+		// Hook Windows dijalankan melalui command interpreter. Double quote pada
+		// path harus di-escape agar tidak dapat mengakhiri quoted argument.
+		return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+	}
+	// Single-quoted POSIX arguments tidak melakukan command/parameter expansion.
+	// Apostrophe di dalamnya ditutup sementara, di-escape, lalu dibuka kembali.
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
 
 func isOurs(cmd string) bool {
 	if !strings.Contains(cmd, "brainrot") {

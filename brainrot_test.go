@@ -80,6 +80,12 @@ func TestMergeHooksRefusesInvalidJSON(t *testing.T) {
 	}
 }
 
+func TestShellQuote(t *testing.T) {
+	if got, want := shellQuote(`/tmp/brainrot agent/$(touch /tmp/pwned);'x`), `'/tmp/brainrot agent/$(touch /tmp/pwned);'\''x'`; got != want {
+		t.Fatalf("shellQuote() = %q, want %q", got, want)
+	}
+}
+
 func TestStopWaitsForSubagents(t *testing.T) {
 	t.Setenv("BRAINROT_CACHE", t.TempDir())
 	t.Setenv("BRAINROT_CONFIG", t.TempDir())
