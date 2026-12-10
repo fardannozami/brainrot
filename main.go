@@ -1,0 +1,141 @@
+// brainrot: jendela short video kecil yang mengambang selama coding agent
+// (Claude Code, Codex, OpenCode, Command Code) lagi mikir, dan tertutup sendiri
+// begitu agent selesai atau butuh input kamu.
+package main
+
+import (
+	"embed"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+var version = "dev"
+
+//go:embed assets/brainrot.lua assets/input.conf
+var assets embed.FS
+
+func confDir() string {
+	if d := os.Getenv("BRAINROT_CONFIG"); d != "" {
+		return d
+	}
+	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
+		return filepath.Join(d, "brainrot")
+	}
+	return filepath.Join(homeDir(), ".config", "brainrot")
+}
+
+func cacheDir() string {
+	if d := os.Getenv("BRAINROT_CACHE"); d != "" {
+		return d
+	}
+	if d, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(d, "brainrot")
+	}
+	return filepath.Join(homeDir(), ".cache", "brainrot")
+}
+
+func homeDir() string {
+	h, _ := os.UserHomeDir()
+	return h
+}
+
+func videosDir() string { return filepath.Join(cacheDir(), "videos") }
+func stateDir() string  { return filepath.Join(cacheDir(), "state") }
+
+const usage = `brainrot - nonton short video selama coding agent mikir
+
+  install [agent...]   pasang hook (claude, codex, opencode, commandcode; default: yang terdeteksi)
+  uninstall [--purge]  copot hook (--purge: ikut hapus cache & config)
+  doctor               cek dependency & setup
+  fetch                download video ke cache
+  play | toggle        buka/tutup jendela manual
+  next | prev          ganti video
+  mute | pause         toggle suara / pause
+  stats                statistik hari ini
+  config               buat & tampilkan lokasi file config
+
+  start | stop | warm  dipakai hook (selalu diam, exit 0)
+`
+
+func main() {
+	cmd := "help"
+	args := os.Args[1:]
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	switch cmd {
+	// Perintah hook: tidak boleh print apa pun dan selalu exit 0, supaya agent tidak terganggu.
+	case "start":
+		in := readHookInput()
+		hookStart(sessionKey(args, in), flagInt(args, "--delay", loadConfig().Delay))
+	case "stop":
+		in := readHookInput()
+		hookStop(sessionKey(args, in))
+	case "warm":
+		readHookInput()
+		warm()
+
+	case "play", "toggle":
+		toggle()
+	case "next":
+		ipcLatest("playlist-next")
+	case "prev":
+		ipcLatest("playlist-prev")
+	case "mute":
+		ipcLatest("cycle", "mute")
+	case "pause":
+		ipcLatest("cycle", "pause")
+	case "fetch":
+		os.Exit(fetchAll(loadConfig(), true))
+	case "stats":
+		showStats()
+	case "doctor":
+		os.Exit(doctor())
+	case "config":
+		showConfig()
+	case "install":
+		os.Exit(install(args))
+	case "uninstall":
+		os.Exit(uninstall(args))
+	case "version", "--version", "-v":
+		fmt.Println("brainrot", version)
+	case "_run": // internal: proses detached yang menunggu delay lalu memutar video
+		if len(args) == 3 {
+			d, _ := strconv.Atoi(args[2])
+			runPlayer(args[0], args[1], d)
+		}
+	default:
+		fmt.Print(usage)
+	}
+}
+
+func flagValue(args []string, name string) string {
+	for i, a := range args {
+		if a == name && i+1 < len(args) {
+			return args[i+1]
+		}
+		if v, ok := strings.CutPrefix(a, name+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func flagInt(args []string, name string, def int) int {
+	if n, err := strconv.Atoi(flagValue(args, name)); err == nil && n >= 0 {
+		return n
+	}
+	return def
+}
+
+func hasFlag(args []string, name string) bool {
+	for _, a := range args {
+		if a == name {
+			return true
+		}
+	}
+	return false
+}

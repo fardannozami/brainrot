@@ -1,0 +1,374 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// State satu sesi agent. File-nya dibuat oleh `start` dan dihapus oleh `stop`;
+// proses runner memantau file ini dan menutup jendela begitu file hilang.
+type State struct {
+	Key       string `json:"key"`
+	Token     string `json:"token"`
+	Manual    bool   `json:"manual,omitempty"`
+	Created   int64  `json:"created"`
+	RunnerPid int    `json:"runner_pid,omitempty"`
+	MpvPid    int    `json:"mpv_pid,omitempty"`
+	Started   int64  `json:"started,omitempty"` // saat jendela benar-benar terbuka
+	IPC       string `json:"ipc,omitempty"`
+}
+
+func fileID(key string) string {
+	h := sha1.Sum([]byte(key))
+	return hex.EncodeToString(h[:6])
+}
+
+func statePath(key string) string { return filepath.Join(stateDir(), fileID(key)+".json") }
+
+func readStateFile(p string) (State, bool) {
+	var s State
+	b, err := os.ReadFile(p)
+	if err != nil || json.Unmarshal(b, &s) != nil {
+		return s, false
+	}
+	return s, true
+}
+
+func readState(key string) (State, bool) { return readStateFile(statePath(key)) }
+
+func writeState(s State) error {
+	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+		return err
+	}
+	b, _ := json.Marshal(s)
+	p := statePath(s.Key)
+	tmp := p + "." + strconv.Itoa(os.Getpid()) + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+// stateValid: state key masih ada dan masih milik token ini (belum di-stop / di-start ulang).
+func stateValid(key, token string) bool {
+	s, ok := readState(key)
+	return ok && s.Token == token
+}
+
+func removeStateIf(key, token string) {
+	if stateValid(key, token) {
+		os.Remove(statePath(key))
+	}
+}
+
+func allStates() []State {
+	files, _ := filepath.Glob(filepath.Join(stateDir(), "*.json"))
+	var out []State
+	for _, f := range files {
+		if s, ok := readStateFile(f); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// active: runner-nya masih hidup, atau baru saja dibuat dan runner belum sempat mendaftar.
+func (s State) active() bool {
+	if s.RunnerPid == 0 {
+		return time.Since(time.Unix(s.Created, 0)) < 5*time.Second
+	}
+	return pidAlive(s.RunnerPid)
+}
+
+// readHookInput membaca JSON yang dikirim agent lewat stdin. Tidak pernah memblokir
+// lebih dari sebentar, karena tidak semua pemanggil menutup stdin.
+func readHookInput() map[string]any {
+	fi, err := os.Stdin.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice != 0 {
+		return nil
+	}
+	ch := make(chan []byte, 1)
+	go func() {
+		b, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+		ch <- b
+	}()
+	select {
+	case b := <-ch:
+		var m map[string]any
+		json.Unmarshal(b, &m)
+		return m
+	case <-time.After(300 * time.Millisecond):
+		return nil
+	}
+}
+
+func sessionKey(args []string, in map[string]any) string {
+	k := flagValue(args, "--session")
+	if k == "" {
+		k, _ = in["session_id"].(string)
+	}
+	if k == "" {
+		k = os.Getenv("COMMANDCODE_SESSION_ID")
+	}
+	k = strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			return r
+		}
+		return -1
+	}, k)
+	if k == "" {
+		return "default"
+	}
+	if len(k) > 64 {
+		k = k[:64]
+	}
+	return k
+}
+
+func newToken() string {
+	b := make([]byte, 8)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func hookStart(key string, delay int) {
+	if s, ok := readState(key); ok && s.active() {
+		return // sudah menunggu / sudah tayang: start berulang (mis. tiap tool call) tidak membuka jendela baru
+	}
+	s := State{Key: key, Token: newToken(), Manual: key == "manual", Created: time.Now().Unix()}
+	if writeState(s) != nil {
+		return
+	}
+	if spawnDetached("_run", key, s.Token, strconv.Itoa(delay)) != nil {
+		os.Remove(statePath(key))
+	}
+}
+
+func hookStop(key string) {
+	s, ok := readState(key)
+	if !ok {
+		return
+	}
+	os.Remove(statePath(key))
+	if s.IPC != "" {
+		ipcSend(s.IPC, "quit") // runner juga akan menutup mpv, ini hanya supaya lebih cepat
+	}
+}
+
+func toggle() {
+	closed := false
+	for _, s := range allStates() {
+		if s.active() {
+			hookStop(s.Key)
+			closed = true
+		}
+	}
+	if closed {
+		fmt.Println("brainrot ditutup")
+		return
+	}
+	if len(playlist(loadConfig())) == 0 {
+		fmt.Println("Cache video masih kosong. Jalankan dulu: brainrot fetch")
+		return
+	}
+	hookStart("manual", 0)
+	fmt.Println("brainrot dibuka (tutup: brainrot toggle, atau q di jendela)")
+}
+
+func ipcLatest(cmd ...string) {
+	var best State
+	for _, s := range allStates() {
+		if s.IPC != "" && s.MpvPid != 0 && pidAlive(s.MpvPid) && s.Started > best.Started {
+			best = s
+		}
+	}
+	if best.IPC == "" {
+		fmt.Println("tidak ada jendela brainrot yang terbuka")
+		return
+	}
+	ipcSend(best.IPC, cmd...)
+}
+
+func ipcSend(path string, cmd ...string) {
+	b, _ := json.Marshal(map[string][]string{"command": cmd})
+	w, err := ipcDial(path)
+	if err != nil {
+		return
+	}
+	defer w.Close()
+	w.Write(append(b, '\n'))
+}
+
+func ipcPath(key string) string {
+	if runtime.GOOS == "windows" {
+		return `\\.\pipe\brainrot-` + fileID(key)
+	}
+	p := filepath.Join(stateDir(), fileID(key)+".sock")
+	if len(p) > 100 { // batas path unix socket (104 di macOS, 108 di Linux)
+		p = filepath.Join(os.TempDir(), "brainrot-"+fileID(key)+".sock")
+	}
+	return p
+}
+
+// runPlayer berjalan sebagai proses detached: tunggu delay, buka mpv, lalu tutup
+// mpv begitu state hilang (hook stop) atau max_minutes habis.
+func runPlayer(key, token string, delay int) {
+	s, ok := readState(key)
+	if !ok || s.Token != token {
+		return
+	}
+	s.RunnerPid = os.Getpid()
+	writeState(s)
+
+	for end := time.Now().Add(time.Duration(delay) * time.Second); time.Now().Before(end); {
+		time.Sleep(250 * time.Millisecond)
+		if !stateValid(key, token) {
+			return
+		}
+	}
+
+	cfg := loadConfig()
+	mpv, err := mpvPath()
+	list := playlist(cfg)
+	if err != nil || len(list) == 0 {
+		removeStateIf(key, token)
+		if len(list) == 0 {
+			spawnDetached("fetch") // cache kosong: isi diam-diam, jendela muncul di giliran berikutnya
+		}
+		return
+	}
+
+	id := fileID(key)
+	m3u := filepath.Join(stateDir(), id+".m3u")
+	count := filepath.Join(stateDir(), id+".count")
+	os.WriteFile(m3u, []byte(strings.Join(list, "\n")+"\n"), 0o644)
+	os.Remove(count)
+	defer os.Remove(m3u)
+	defer os.Remove(count)
+	lua, inputConf := writeAssets()
+
+	ipc := ipcPath(key)
+	args := []string{
+		"--no-terminal", "--ytdl=no", "--title=brainrot",
+		"--ontop", "--no-border", "--on-all-workspaces", "--keepaspect-window=no",
+		"--geometry=" + cfg.Window, "--force-window=yes",
+		"--loop-playlist=inf", "--shuffle", "--keep-open=no",
+		"--mute=" + yesNo(cfg.Mute), "--osd-font-size=22",
+		"--input-ipc-server=" + ipc,
+		"--input-conf=" + inputConf,
+		"--script=" + lua,
+		"--script-opts=brainrot-count=" + count,
+		"--playlist=" + m3u,
+	}
+	args = append(args, platformMpvArgs(mpv)...)
+	args = append(args, cfg.MpvOpts...)
+
+	cmd := exec.Command(mpv, args...)
+	if cmd.Start() != nil {
+		removeStateIf(key, token)
+		return
+	}
+	started := time.Now()
+	if s, ok := readState(key); ok && s.Token == token {
+		s.MpvPid, s.IPC, s.Started = cmd.Process.Pid, ipc, started.Unix()
+		writeState(s)
+	}
+
+	done := make(chan struct{})
+	go func() { cmd.Wait(); close(done) }()
+	limit := time.Duration(cfg.MaxMinutes) * time.Minute
+	tick := time.NewTicker(400 * time.Millisecond)
+	defer tick.Stop()
+loop:
+	for {
+		select {
+		case <-done:
+			break loop
+		case <-tick.C:
+			expired := !s.Manual && cfg.MaxMinutes > 0 && time.Since(started) > limit
+			if expired || !stateValid(key, token) {
+				ipcSend(ipc, "quit")
+				select {
+				case <-done:
+				case <-time.After(1500 * time.Millisecond):
+					cmd.Process.Kill()
+					<-done
+				}
+				break loop
+			}
+		}
+	}
+	n, _ := os.ReadFile(count)
+	recordStats(key, strings.TrimSpace(string(n)), time.Since(started))
+	removeStateIf(key, token)
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+func writeAssets() (lua, inputConf string) {
+	dir := filepath.Join(cacheDir(), "mpv")
+	os.MkdirAll(dir, 0o755)
+	lua, inputConf = filepath.Join(dir, "brainrot.lua"), filepath.Join(dir, "input.conf")
+	for src, dst := range map[string]string{"assets/brainrot.lua": lua, "assets/input.conf": inputConf} {
+		b, _ := assets.ReadFile(src)
+		os.WriteFile(dst, b, 0o644)
+	}
+	return
+}
+
+// platformMpvArgs: jangan curi fokus keyboard dari terminal agent.
+// --focus-on hanya ada di mpv baru, jadi dicek dulu (mpv menolak opsi yang tidak dikenal).
+func platformMpvArgs(mpv string) []string {
+	var a []string
+	if out, err := exec.Command(mpv, "--list-options").Output(); err == nil && strings.Contains(string(out), "--focus-on") {
+		a = append(a, "--focus-on=never")
+	}
+	if runtime.GOOS == "darwin" {
+		a = append(a, "--macos-app-activation-policy=accessory")
+	}
+	return a
+}
+
+func playlist(cfg Config) []string {
+	var out []string
+	for _, dir := range []string{videosDir(), cfg.LocalDir} {
+		if dir == "" {
+			continue
+		}
+		filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				switch strings.ToLower(filepath.Ext(p)) {
+				case ".mp4", ".webm", ".mkv", ".mov":
+					out = append(out, p)
+				}
+			}
+			return nil
+		})
+	}
+	return out
+}
+
+// mpvPath: di Windows pilih mpv.exe secara eksplisit, karena mpv.com (wrapper console,
+// didahulukan oleh PATHEXT) akan memunculkan jendela console.
+func mpvPath() (string, error) {
+	if runtime.GOOS == "windows" {
+		return exec.LookPath("mpv.exe")
+	}
+	return exec.LookPath("mpv")
+}
