@@ -327,6 +327,7 @@ func runPlayer(key, token string, delay int) {
 	args = append(args, cfg.MpvOpts...)
 
 	cmd := exec.Command(mpv, args...)
+	cmd.Env = mpvEnv()
 	if cmd.Start() != nil {
 		removeStateIf(key, token)
 		return
@@ -395,6 +396,23 @@ func platformMpvArgs(mpv string) []string {
 		a = append(a, "--macos-app-activation-policy=accessory")
 	}
 	return a
+}
+
+// mpvEnv: di Wayland, --ontop dan posisi --geometry diabaikan compositor (tidak ada
+// protokolnya). Kalau XWayland tersedia, mpv dipaksa ke X11 dengan menyembunyikan
+// WAYLAND_DISPLAY, supaya jendela tetap di atas dan nempel di pojok.
+func mpvEnv() []string {
+	env := os.Environ()
+	if runtime.GOOS != "linux" || os.Getenv("WAYLAND_DISPLAY") == "" || os.Getenv("DISPLAY") == "" {
+		return env
+	}
+	out := env[:0:0]
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "WAYLAND_DISPLAY=") {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 func playlist(cfg Config) []string {
