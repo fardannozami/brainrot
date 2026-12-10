@@ -166,6 +166,58 @@ func hookStop(key string) {
 	}
 }
 
+func agentsDir(key string) string { return filepath.Join(stateDir(), fileID(key)+".agents") }
+
+// trackSubagent mencatat subagent yang sedang jalan sebagai satu file per agent_id
+// (bukan field di State, karena beberapa subagent bisa mulai bersamaan).
+func trackSubagent(key string, in map[string]any, running bool) {
+	id, _ := in["agent_id"].(string)
+	id = sessionKey(nil, map[string]any{"session_id": id}) // sanitasi nama file
+	if id == "default" {
+		return
+	}
+	p := filepath.Join(agentsDir(key), id)
+	if !running {
+		os.Remove(p)
+		return
+	}
+	if os.MkdirAll(agentsDir(key), 0o755) == nil {
+		os.WriteFile(p, nil, 0o644)
+	}
+}
+
+// subagentsBusy: masih ada subagent yang jalan. Catatan yang lebih tua dari max_minutes
+// dianggap basi (SubagentStop tidak datang, mis. agent dibunuh) dan dihapus.
+func subagentsBusy(key string, maxMinutes int) bool {
+	entries, _ := os.ReadDir(agentsDir(key))
+	busy := false
+	for _, e := range entries {
+		fi, err := e.Info()
+		if err == nil && (maxMinutes == 0 || time.Since(fi.ModTime()) < time.Duration(maxMinutes)*time.Minute) {
+			busy = true
+		} else {
+			os.Remove(filepath.Join(agentsDir(key), e.Name()))
+		}
+	}
+	return busy
+}
+
+// hookStopEvent: Stop saat subagent background masih jalan tidak menutup jendela; Stop
+// berikutnya (setelah agent utama menerima hasil subagent) yang menutupnya. Permintaan
+// izin/input selalu menutup, dan SessionEnd membuang semua catatan subagent.
+func hookStopEvent(key string, in map[string]any) {
+	ev, _ := in["hook_event_name"].(string)
+	nt, _ := in["notification_type"].(string)
+	switch {
+	case ev == "SessionEnd":
+		os.RemoveAll(agentsDir(key))
+	case ev == "Notification" && nt != "idle_prompt":
+	case subagentsBusy(key, loadConfig().MaxMinutes):
+		return
+	}
+	hookStop(key)
+}
+
 func toggle() {
 	closed := false
 	for _, s := range allStates() {

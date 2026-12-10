@@ -73,7 +73,10 @@ func main() {
 		hookStart(sessionKey(args, in), flagInt(args, "--delay", loadConfig().Delay))
 	case "stop":
 		in := readHookInput()
-		hookStop(sessionKey(args, in))
+		hookStopEvent(sessionKey(args, in), in)
+	case "substart", "substop":
+		in := readHookInput()
+		trackSubagent(sessionKey(args, in), in, cmd == "substart")
 	case "warm":
 		readHookInput()
 		warm()

@@ -35,6 +35,9 @@ func agents() []Agent {
 		{"claude", claude, filepath.Join(claude, "settings.json"), map[string]string{
 			"SessionStart": "warm", "UserPromptSubmit": "start",
 			"Stop": "stop", "StopFailure": "stop", "Notification": "stop", "SessionEnd": "stop",
+			// Subagent background masih jalan setelah Stop ("Waiting for N background agents"):
+			// dicatat supaya Stop tidak menutup jendela selama masih ada yang kerja.
+			"SubagentStart": "substart", "SubagentStop": "substop",
 		}},
 		{"codex", codex, filepath.Join(codex, "hooks.json"), map[string]string{
 			"SessionStart": "warm", "UserPromptSubmit": "start", "Stop": "stop", "PermissionRequest": "stop",
@@ -62,8 +65,15 @@ func exePath() string {
 func hookCommand(sub string) string { return fmt.Sprintf(`"%s" %s`, exePath(), sub) }
 
 func isOurs(cmd string) bool {
-	return strings.Contains(cmd, "brainrot") &&
-		(strings.HasSuffix(cmd, " start") || strings.HasSuffix(cmd, " stop") || strings.HasSuffix(cmd, " warm"))
+	if !strings.Contains(cmd, "brainrot") {
+		return false
+	}
+	for _, sub := range []string{" start", " stop", " warm", " substart", " substop"} {
+		if strings.HasSuffix(cmd, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 func install(args []string) int {

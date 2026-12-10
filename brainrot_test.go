@@ -79,3 +79,28 @@ func TestMergeHooksRefusesInvalidJSON(t *testing.T) {
 		t.Fatal("file tidak boleh diubah")
 	}
 }
+
+func TestStopWaitsForSubagents(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	t.Setenv("BRAINROT_CONFIG", t.TempDir())
+	key := "sess"
+	writeState(State{Key: key, Token: "t", RunnerPid: os.Getpid()})
+	trackSubagent(key, map[string]any{"agent_id": "a1"}, true)
+
+	hookStopEvent(key, map[string]any{"hook_event_name": "Stop"})
+	if _, ok := readState(key); !ok {
+		t.Fatal("Stop menutup jendela padahal subagent masih jalan")
+	}
+	trackSubagent(key, map[string]any{"agent_id": "a1"}, false)
+	hookStopEvent(key, map[string]any{"hook_event_name": "Stop"})
+	if _, ok := readState(key); ok {
+		t.Fatal("Stop tidak menutup jendela setelah subagent selesai")
+	}
+
+	writeState(State{Key: key, Token: "t", RunnerPid: os.Getpid()})
+	trackSubagent(key, map[string]any{"agent_id": "a2"}, true)
+	hookStopEvent(key, map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt"})
+	if _, ok := readState(key); ok {
+		t.Fatal("permintaan izin harus selalu menutup jendela")
+	}
+}

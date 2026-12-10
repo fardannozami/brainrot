@@ -41,12 +41,14 @@ Cek semuanya dengan `brainrot doctor`.
 
 | Agent | Mulai (timer `delay` detik) | Tutup | File |
 | --- | --- | --- | --- |
-| Claude Code | `UserPromptSubmit` | `Stop`, `StopFailure`, `Notification`, `SessionEnd` | `~/.claude/settings.json` |
+| Claude Code | `UserPromptSubmit` | `Stop`\*\*, `StopFailure`, `Notification`, `SessionEnd` | `~/.claude/settings.json` |
 | Codex | `UserPromptSubmit` | `Stop`, `PermissionRequest` | `~/.codex/hooks.json` |
 | Command Code | `PreToolUse` pertama* | `Stop` | `~/.commandcode/settings.json` |
 | OpenCode | `chat.message` | `session.idle`, `session.error`, permintaan izin | `~/.config/opencode/plugins/brainrot.js` |
 
 \* Command Code belum punya event saat prompt dikirim, jadi timer mulai di tool call pertama.
+
+\*\* Selama subagent background masih jalan (`SubagentStart`/`SubagentStop`), `Stop` diabaikan; jendela baru tutup di `Stop` berikutnya. Permintaan izin tetap langsung menutup jendela.
 
 - Jawaban yang cepat tidak memunculkan apa-apa. Jendela baru muncul kalau agent masih kerja setelah `delay` detik (default 8).
 - Tiap sesi agent punya state sendiri, jadi beberapa sesi tidak saling ganggu.
