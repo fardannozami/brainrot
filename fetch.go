@@ -255,9 +255,11 @@ func download(ctx context.Context, ytdlp string, cfg Config, src string, max int
 // jauh lebih ringan daripada AV1 yang dipilih YouTube secara default (pengukuran 240p:
 // 5% vs 10% satu core). "res" memakai sisi terpendek, jadi max_height 360 (default) pada shorts
 // vertikal menghasilkan 360x640; filter height<= sebelumnya membatasi sisi panjang
-// sehingga yang terdownload hanya 240x426.
+// sehingga yang terdownload hanya 240x426. res harus di depan vcodec: kalau respons
+// YouTube tidak memuat H.264 360p (terjadi acak), vcodec di depan membuat yt-dlp
+// memilih H.264 144p alih-alih VP9/AV1 360p, dan teks/subtitle jadi pecah.
 func formatSort(maxHeight int) string {
-	return "vcodec:h264,res:" + strconv.Itoa(maxHeight) + ",acodec:m4a"
+	return "res:" + strconv.Itoa(maxHeight) + ",vcodec:h264,acodec:m4a"
 }
 
 // blocks.txt: channel yang tidak tertarik, satu ID per baris. Ditulis script Lua

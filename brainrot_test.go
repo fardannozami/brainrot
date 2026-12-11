@@ -596,7 +596,7 @@ func TestCleanStaleSockets(t *testing.T) {
 }
 
 func TestFormatSort(t *testing.T) {
-	if got := formatSort(480); got != "vcodec:h264,res:480,acodec:m4a" {
+	if got := formatSort(480); got != "res:480,vcodec:h264,acodec:m4a" {
 		t.Fatalf("formatSort(480) = %q", got)
 	}
 }
