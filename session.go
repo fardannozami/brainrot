@@ -27,6 +27,9 @@ type State struct {
 	MpvPid    int    `json:"mpv_pid,omitempty"`
 	Started   int64  `json:"started,omitempty"` // saat jendela benar-benar terbuka
 	IPC       string `json:"ipc,omitempty"`
+	// Snoozed: jendela ditutup user (q/ESC) atau max_minutes habis. Start dari tool
+	// call berikutnya diabaikan sampai ada prompt baru atau stop.
+	Snoozed bool `json:"snoozed,omitempty"`
 }
 
 func fileID(key string) string {
@@ -145,9 +148,12 @@ func newToken() string {
 	return hex.EncodeToString(b)
 }
 
-func hookStart(key string, delay int) {
-	if s, ok := readState(key); ok && s.active() {
-		return // sudah menunggu / sudah tayang: start berulang (mis. tiap tool call) tidak membuka jendela baru
+// hookStart: ev adalah hook_event_name; kosong (OpenCode, toggle) dianggap giliran baru.
+func hookStart(key string, delay int, ev string) {
+	// Sudah menunggu / sudah tayang: start berulang (mis. tiap tool call) tidak membuka
+	// jendela baru. Ditutup user di giliran ini: tool call berikutnya tidak membukanya lagi.
+	if s, ok := readState(key); ok && (s.active() || s.Snoozed && strings.HasSuffix(ev, "ToolUse")) {
+		return
 	}
 	s := State{Key: key, Token: newToken(), Manual: key == "manual", Created: time.Now().Unix()}
 	if writeState(s) != nil {
@@ -242,7 +248,7 @@ func toggle() {
 		}
 		return
 	}
-	hookStart("manual", 0)
+	hookStart("manual", 0, "")
 	fmt.Println("brainrot dibuka (tutup: brainrot toggle, atau q di jendela)")
 }
 
@@ -443,17 +449,19 @@ func runPlayer(key, token string, delay int) {
 		queued[p] = true
 	}
 	var fetched time.Time
-	exhausted := false
+	exhausted, snooze := false, false
 loop:
 	for {
 		select {
 		case <-done:
+			snooze = true // mpv keluar sendiri: ditutup user (q/ESC)
 			break loop
 		case <-refill.C:
 			exhausted = !topUp(cfg, ipc, count, idle, queued, &fetched)
 		case <-tick.C:
 			expired := !s.Manual && cfg.MaxMinutes > 0 && time.Since(started) > limit
 			if expired || exhausted || !stateValid(key, token) {
+				snooze = expired
 				ipcSend(ipc, "quit")
 				select {
 				case <-done:
@@ -467,7 +475,19 @@ loop:
 	}
 	n, _ := os.ReadFile(count)
 	recordStats(key, strings.TrimSpace(string(n)), time.Since(started))
-	removeStateIf(key, token)
+	if snooze {
+		snoozeState(key, token)
+	} else {
+		removeStateIf(key, token)
+	}
+}
+
+// snoozeState mengganti state sesi dengan penanda snooze (tanpa pid, jadi tidak pernah
+// dianggap aktif). Prompt baru menimpanya, stop menghapusnya.
+func snoozeState(key, token string) {
+	if s, ok := readState(key); ok && s.Token == token {
+		writeState(State{Key: key, Token: token, Manual: s.Manual, Snoozed: true})
+	}
 }
 
 // topUp menambahkan video yang baru selesai didownload (dan belum ditonton) ke playlist

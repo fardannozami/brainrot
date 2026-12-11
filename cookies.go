@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -127,9 +128,9 @@ func cookieSpecs(cfg Config) []string {
 // personalChannels membaca feed rekomendasi YouTube kamu (butuh login di browser) dan
 // mengembalikan channel-channel di dalamnya. Profil yang tidak login menghasilkan feed
 // kosong, jadi profil berikutnya dicoba.
-func personalChannels(ytdlp string, specs []string, verbose bool) (string, []string) {
+func personalChannels(ctx context.Context, ytdlp string, specs []string, verbose bool) (string, []string) {
 	for _, spec := range specs {
-		out, _ := exec.Command(ytdlp, "--quiet", "--no-warnings", "--cookies-from-browser", spec,
+		out, _ := exec.CommandContext(ctx, ytdlp, "--quiet", "--no-warnings", "--cookies-from-browser", spec,
 			"--flat-playlist", "--playlist-end", "60", "--print", "%(channel_url)s", ":ytrec").Output()
 		var chans []string
 		seen := map[string]bool{}

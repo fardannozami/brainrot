@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -31,9 +32,13 @@ func fetchAll(cfg Config, verbose bool) int {
 	}
 	defer unlock()
 	touch(fetchTry())
+	// yt-dlp yang macet (mis. jaringan putus) dihentikan sebelum lock dianggap basi,
+	// supaya tidak ada dua fetch yang menulis ke cache bersamaan.
+	ctx, cancel := context.WithTimeout(context.Background(), fetchLockStale-5*time.Minute)
+	defer cancel()
 
 	// Feed pribadi dulu; kalau tidak ada browser yang login, pakai source dari config/default.
-	spec, chans := personalChannels(ytdlp, cookieSpecs(cfg), verbose)
+	spec, chans := personalChannels(ctx, ytdlp, cookieSpecs(cfg), verbose)
 	if len(chans) > 0 {
 		if verbose {
 			fmt.Printf("feed pribadi: %d channel dari %s\n", len(chans), spec)
@@ -42,7 +47,7 @@ func fetchAll(cfg Config, verbose bool) int {
 			chans = chans[:8]
 		}
 		for _, ch := range chans {
-			download(ytdlp, cfg, ch+"/shorts", 10, verbose)
+			download(ctx, ytdlp, cfg, ch+"/shorts", 10, verbose)
 		}
 	}
 	sources := cfg.Sources
@@ -50,7 +55,7 @@ func fetchAll(cfg Config, verbose bool) int {
 		sources = defaultSources
 	}
 	for _, src := range sources {
-		download(ytdlp, cfg, src, 15, verbose)
+		download(ctx, ytdlp, cfg, src, 15, verbose)
 	}
 	dropSeen()
 	pruneCache(cfg.MaxCacheMB)
@@ -163,12 +168,12 @@ func clearCache(args []string) int {
 }
 
 // download mengunduh maksimal max short video dari src.
-func download(ytdlp string, cfg Config, src string, max int, verbose bool) {
+func download(ctx context.Context, ytdlp string, cfg Config, src string, max int, verbose bool) {
 	if verbose {
 		fmt.Println("fetch:", src)
 	}
 	h := strconv.Itoa(cfg.MaxHeight)
-	cmd := exec.Command(ytdlp, "--quiet", "--no-warnings",
+	cmd := exec.CommandContext(ctx, ytdlp, "--quiet", "--no-warnings",
 		"-f", "b[height<="+h+"][ext=mp4]/bv*[height<="+h+"]+ba/b[height<="+h+"]",
 		"--merge-output-format", "mp4", "--no-mtime", // pruneCache memakai mtime = waktu download
 		"--match-filter", "duration < 90 & !is_live & aspect_ratio <? 1",

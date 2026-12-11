@@ -390,3 +390,29 @@ func TestClearCache(t *testing.T) {
 		t.Fatal("clear harus menolak saat jendela masih terbuka")
 	}
 }
+
+func TestSnoozeAfterUserClose(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	writeState(State{Key: "k", Token: "t", RunnerPid: os.Getpid(), MpvPid: 1, IPC: "x", Created: time.Now().Unix()})
+	snoozeState("k", "t")
+	s, ok := readState("k")
+	if !ok || !s.Snoozed || s.active() || s.IPC != "" {
+		t.Fatalf("state harus jadi penanda snooze yang tidak aktif: %+v", s)
+	}
+	for _, ev := range []string{"PostToolUse", "PreToolUse"} {
+		hookStart("k", 0, ev)
+		if s, _ := readState("k"); s.Token != "t" || !s.Snoozed {
+			t.Fatalf("%s tidak boleh membuka jendela lagi setelah ditutup user", ev)
+		}
+	}
+	hookStop("k")
+	if _, ok := readState("k"); ok {
+		t.Fatal("stop harus menghapus penanda snooze")
+	}
+
+	writeState(State{Key: "k", Token: "baru"})
+	snoozeState("k", "t")
+	if s, _ := readState("k"); s.Snoozed {
+		t.Fatal("runner lama tidak boleh men-snooze sesi yang sudah di-start ulang")
+	}
+}

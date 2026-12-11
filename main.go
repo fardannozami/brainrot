@@ -92,7 +92,8 @@ func run(cmd string, args []string) int {
 	// Perintah hook: tidak boleh print apa pun dan selalu exit 0, supaya agent tidak terganggu.
 	case "start":
 		in := readHookInput()
-		hookStart(sessionKey(args, in), flagInt(args, "--delay", loadConfig().Delay))
+		ev, _ := in["hook_event_name"].(string)
+		hookStart(sessionKey(args, in), flagInt(args, "--delay", loadConfig().Delay), ev)
 	case "stop":
 		in := readHookInput()
 		hookStopEvent(sessionKey(args, in), in)
