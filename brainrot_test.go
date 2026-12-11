@@ -270,3 +270,22 @@ func TestPruneCacheSeenFirst(t *testing.T) {
 		}
 	}
 }
+
+// Template config yang ditulis `install`/`config` harus sama dengan default di kode,
+// supaya user dengan dan tanpa file config mendapat perilaku yang sama.
+func TestDefaultConfigMatchesTemplate(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config")
+	os.WriteFile(p, []byte(defaultConfigText), 0o644)
+	f, _ := os.Open(p)
+	defer f.Close()
+	var c Config
+	parseConfig(f, &c)
+	d := defaultConfig()
+	if d.Volume != 60 || c.Volume != d.Volume {
+		t.Fatalf("volume default %d, template %d, mau 60", d.Volume, c.Volume)
+	}
+	if c.Delay != d.Delay || c.Window != d.Window || c.Mute != d.Mute || c.MaxMinutes != d.MaxMinutes ||
+		c.MaxCacheMB != d.MaxCacheMB || c.MaxHeight != d.MaxHeight || c.UpdateCheck != d.UpdateCheck {
+		t.Fatalf("template beda dari default:\ntemplate %+v\ndefault  %+v", c, d)
+	}
+}

@@ -29,6 +29,9 @@ Jendela short video kecil yang mengambang di pojok layar selama coding agent kam
    irm https://raw.githubusercontent.com/fardannozami/brainrot/main/install.ps1 | iex
    ```
 
+   Versi tertentu: `curl -fsSL .../install.sh | BRAINROT_VERSION=v0.4.0 sh`
+   (PowerShell: `$env:BRAINROT_VERSION = "v0.4.0"` sebelum `irm ... | iex`).
+
    Atau lewat Go: `go install github.com/fardannozami/brainrot@latest && brainrot install`
 
 `brainrot install` mendeteksi agent yang terpasang dan menambahkan hook-nya. Hook lain tidak disentuh, dan file lama dibackup ke `<file>.bak`. Mau pilih sendiri? `brainrot install claude codex`.

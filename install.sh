@@ -1,5 +1,6 @@
 #!/bin/sh
 # brainrot installer (Linux/macOS): curl -fsSL https://raw.githubusercontent.com/fardannozami/brainrot/main/install.sh | sh
+# Versi tertentu: BRAINROT_VERSION=v0.4.0 sh install.sh
 set -eu
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 case $(uname -m) in x86_64 | amd64) arch=amd64 ;; arm64 | aarch64) arch=arm64 ;; *) echo "arsitektur tidak didukung: $(uname -m)"; exit 1 ;; esac
@@ -8,7 +9,20 @@ mkdir -p "$dir"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 archive="brainrot_${os}_${arch}.tar.gz"
-base="https://github.com/fardannozami/brainrot/releases/latest/download"
+# Tag dicari lewat API dulu: redirect releases/latest/download di-cache GitHub dan bisa
+# masih menunjuk rilis lama beberapa saat setelah rilis baru terbit.
+tag=${BRAINROT_VERSION:-}
+if [ -z "$tag" ]; then
+  tag=$(curl -fsSL -H "Accept: application/vnd.github+json" https://api.github.com/repos/fardannozami/brainrot/releases/latest |
+    sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+fi
+case $tag in v*) ;; ?*) tag="v$tag" ;; esac
+case $tag in
+  v[0-9]*.[0-9]*.[0-9]*) ;;
+  *) echo "gagal menentukan versi rilis (${tag:-kosong}); coba lagi atau set BRAINROT_VERSION=vX.Y.Z" >&2; exit 1 ;;
+esac
+case $tag in *[!0-9A-Za-z.+-]*) echo "versi tidak valid: $tag" >&2; exit 1 ;; esac
+base="https://github.com/fardannozami/brainrot/releases/download/$tag"
 curl -fsSL "$base/$archive" -o "$tmp/$archive"
 curl -fsSL "$base/checksums.txt" -o "$tmp/checksums.txt"
 
@@ -33,6 +47,6 @@ fi
 tar -xzf "$tmp/$archive" -C "$tmp"
 mv "$tmp/brainrot" "$dir/brainrot"
 chmod +x "$dir/brainrot"
-echo "brainrot terpasang di $dir/brainrot"
+echo "brainrot $tag terpasang di $dir/brainrot"
 "$dir/brainrot" install
 case ":$PATH:" in *":$dir:"*) ;; *) echo "Tambahkan $dir ke PATH supaya bisa mengetik 'brainrot'." ;; esac
