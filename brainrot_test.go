@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseConfig(t *testing.T) {
@@ -233,5 +234,39 @@ func TestCompactSeen(t *testing.T) {
 	}
 	if n := unseenCount([]string{"a", "b", "c"}); n != 1 {
 		t.Fatalf("unseen = %d, mau 1", n)
+	}
+}
+
+func TestCompactSeenEmpty(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	os.WriteFile(seenLog(), []byte("gone\n"), 0o644)
+	compactSeen([]string{"a"})
+	if b, _ := os.ReadFile(seenLog()); string(b) != "" {
+		t.Fatalf("seen.log harus kosong: %q", b)
+	}
+}
+
+func TestPruneCacheSeenFirst(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	os.MkdirAll(videosDir(), 0o755)
+	mb := make([]byte, 1<<20)
+	now := time.Now()
+	for i, name := range []string{"old-unseen", "seen-recent", "seen-long-ago", "new-unseen"} {
+		p := filepath.Join(videosDir(), name+".mp4")
+		os.WriteFile(p, mb, 0o644)
+		os.Chtimes(p, now, now.Add(time.Duration(i)*time.Minute))
+	}
+	v := func(n string) string { return filepath.Join(videosDir(), n+".mp4") }
+	os.WriteFile(seenLog(), []byte(v("seen-long-ago")+"\n"+v("seen-recent")+"\n"), 0o644)
+	pruneCache(2)
+	for _, n := range []string{"seen-long-ago", "seen-recent"} {
+		if _, err := os.Stat(v(n)); err == nil {
+			t.Fatalf("%s harus dihapus duluan", n)
+		}
+	}
+	for _, n := range []string{"old-unseen", "new-unseen"} {
+		if _, err := os.Stat(v(n)); err != nil {
+			t.Fatalf("%s yang belum ditonton tidak boleh dihapus", n)
+		}
 	}
 }

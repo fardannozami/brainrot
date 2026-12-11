@@ -381,7 +381,9 @@ func runPlayer(key, token string, delay int) {
 		"--input-ipc-server=" + ipc,
 		"--input-conf=" + inputConf,
 		"--script=" + lua,
-		"--script-opts=brainrot-count=" + count + ",brainrot-seen=" + seenLog(),
+		// satu opsi per flag: --script-opts memisah dengan koma, path bisa mengandung koma
+		"--script-opts-append=brainrot-count=" + count,
+		"--script-opts-append=brainrot-seen=" + seenLog(),
 		"--playlist=" + m3u,
 	}
 	if !x11 {

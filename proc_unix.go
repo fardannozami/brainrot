@@ -38,8 +38,10 @@ func ipcDial(path string) (io.WriteCloser, error) {
 	return net.DialTimeout("unix", path, 300*time.Millisecond)
 }
 
+// secureIPCPath menunggu mpv membuat socket (maks 3 detik; mpv bisa lambat start saat
+// mesin sibuk) lalu membatasi aksesnya ke user ini.
 func secureIPCPath(path string) bool {
-	for i := 0; i < 20; i++ {
+	for i := 0; i < 120; i++ {
 		if err := os.Chmod(path, 0o600); err == nil {
 			return true
 		}

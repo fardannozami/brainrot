@@ -15,6 +15,7 @@ import (
 func fetchAll(cfg Config, verbose bool) int {
 	ytdlp, err := exec.LookPath("yt-dlp")
 	if err != nil {
+		compactSeen(playlist(cfg)) // tetap rapikan riwayat walau fetch tidak bisa jalan
 		if verbose {
 			fmt.Println("yt-dlp belum terpasang. Lihat: brainrot doctor")
 		}
@@ -75,7 +76,7 @@ func download(ytdlp string, cfg Config, src string, max int, verbose bool) {
 	h := strconv.Itoa(cfg.MaxHeight)
 	cmd := exec.Command(ytdlp, "--quiet", "--no-warnings",
 		"-f", "b[height<="+h+"][ext=mp4]/bv*[height<="+h+"]+ba/b[height<="+h+"]",
-		"--merge-output-format", "mp4",
+		"--merge-output-format", "mp4", "--no-mtime", // pruneCache memakai mtime = waktu download
 		"--match-filter", "duration < 90 & !is_live & aspect_ratio <? 1",
 		"--download-archive", filepath.Join(cacheDir(), "archive.txt"),
 		"--max-downloads", strconv.Itoa(max),
@@ -88,8 +89,10 @@ func download(ytdlp string, cfg Config, src string, max int, verbose bool) {
 	cmd.Run() // --max-downloads keluar dengan kode 101; source gagal tidak menghentikan yang lain
 }
 
-// pruneCache menghapus video paling lama sampai ukuran cache di bawah batas.
+// pruneCache menghapus video sampai ukuran cache di bawah batas: yang sudah ditonton
+// dulu (paling lama tidak diputar), baru yang belum ditonton (paling lama didownload).
 func pruneCache(maxMB int) {
+	seen := readSeen()
 	entries, _ := os.ReadDir(videosDir())
 	type file struct {
 		path string
@@ -104,7 +107,16 @@ func pruneCache(maxMB int) {
 			total += fi.Size()
 		}
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
+	sort.Slice(files, func(i, j int) bool {
+		si, sj := seen[files[i].path], seen[files[j].path]
+		if (si > 0) != (sj > 0) {
+			return si > 0
+		}
+		if si != sj {
+			return si < sj
+		}
+		return files[i].mod.Before(files[j].mod)
+	})
 	for _, f := range files {
 		if total <= int64(maxMB)<<20 {
 			break

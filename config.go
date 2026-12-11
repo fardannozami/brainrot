@@ -69,7 +69,7 @@ func defaultConfig() Config {
 		Delay:       3,
 		Window:      "300x533-24+64",
 		Mute:        true,
-		Volume:      40,
+		Volume:      60,
 		MaxMinutes:  30,
 		MaxCacheMB:  500,
 		MaxHeight:   480,
