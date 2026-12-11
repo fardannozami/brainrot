@@ -40,16 +40,25 @@ func fetchAll(cfg Config, verbose bool) int {
 	defer cancel()
 
 	// Feed pribadi dulu; kalau tidak ada browser yang login, pakai source dari config/default.
-	spec, chans := personalChannels(ctx, ytdlp, cookieSpecs(cfg), verbose)
-	if len(chans) > 0 {
-		if verbose {
-			fmt.Printf("feed pribadi: %d channel dari %s\n", len(chans), spec)
-		}
-		if len(chans) > 8 {
-			chans = chans[:8]
-		}
-		for _, ch := range chans {
-			download(ctx, ytdlp, cfg, ch+"/shorts", 10, verbose)
+	// Stok sudah penuh: tidak perlu menebak feed, jadi hemat satu proses yt-dlp.
+	var chans []string
+	if cacheNeed(cfg) > 0 {
+		spec, ch := personalChannels(ctx, ytdlp, cookieSpecs(cfg), verbose)
+		chans = ch
+		if len(chans) > 0 {
+			if verbose {
+				fmt.Printf("feed pribadi: %d channel dari %s\n", len(chans), spec)
+			}
+			if len(chans) > 8 {
+				chans = chans[:8]
+			}
+			for _, ch := range chans {
+				need := cacheNeed(cfg)
+				if need == 0 {
+					break
+				}
+				download(ctx, ytdlp, cfg, ch+"/shorts", minInt(need, 10), verbose)
+			}
 		}
 	}
 	sources := cfg.Sources
@@ -57,7 +66,11 @@ func fetchAll(cfg Config, verbose bool) int {
 		sources = defaultSources
 	}
 	for _, src := range sources {
-		download(ctx, ytdlp, cfg, src, 15, verbose)
+		need := cacheNeed(cfg)
+		if need == 0 {
+			break
+		}
+		download(ctx, ytdlp, cfg, src, minInt(need, 15), verbose)
 	}
 	dropSeen()
 	dropBlocked()
@@ -85,6 +98,35 @@ func fetchTry() string  { return filepath.Join(cacheDir(), "fetch-try") }
 func fetchRunning() bool {
 	fi, err := os.Stat(fetchLock())
 	return err == nil && time.Since(fi.ModTime()) <= fetchLockStale
+}
+
+// fetchTarget: banyaknya video yang dicari per fetch. Cukup untuk belasan menit
+// menonton; tanpa batas ini yt-dlp dijalankan untuk semua channel dan source
+// (proses Python yang berat) walau cache sudah penuh.
+func fetchTarget(cfg Config) int {
+	t := cfg.MaxCacheMB / 3 // ±3 MB per video 480p
+	if t < minUnseen {
+		t = minUnseen
+	}
+	if t > 60 {
+		t = 60
+	}
+	return t
+}
+
+// cacheNeed: berapa video lagi yang perlu dicari; 0 berarti stok sudah cukup.
+func cacheNeed(cfg Config) int {
+	if n := len(playlist(cfg)); n < fetchTarget(cfg) {
+		return fetchTarget(cfg) - n
+	}
+	return 0
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // maybeFetch memicu fetch di background saat stok video yang belum ditonton menipis,

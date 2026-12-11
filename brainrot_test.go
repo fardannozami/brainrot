@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -525,5 +527,73 @@ func TestDropBlocked(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Fatalf("%s tidak boleh dihapus", p)
 		}
+	}
+}
+
+func TestFetchBudget(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	os.MkdirAll(videosDir(), 0o755)
+	cfg := Config{MaxCacheMB: 500}
+	if got := fetchTarget(cfg); got != 60 {
+		t.Fatalf("fetchTarget(500MB) = %d, mau 60", got)
+	}
+	if got := cacheNeed(cfg); got != 60 {
+		t.Fatalf("cacheNeed saat kosong = %d, mau 60", got)
+	}
+	if got := fetchTarget(Config{MaxCacheMB: 30}); got != minUnseen {
+		t.Fatalf("fetchTarget(30MB) = %d, mau %d", got, minUnseen)
+	}
+	for i := 0; i < 60; i++ {
+		os.WriteFile(filepath.Join(videosDir(), fmt.Sprintf("v%02d.mp4", i)), []byte("x"), 0o644)
+	}
+	if got := cacheNeed(cfg); got != 0 {
+		t.Fatalf("cacheNeed saat penuh = %d, mau 0", got)
+	}
+	if got := minInt(7, 10); got != 7 {
+		t.Fatalf("minInt = %d", got)
+	}
+}
+
+func TestCleanStaleSockets(t *testing.T) {
+	if os.PathSeparator == '\\' {
+		t.Skip("socket unix saja")
+	}
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	os.MkdirAll(stateDir(), 0o700)
+	past := time.Now().Add(-2 * time.Hour)
+	basi := filepath.Join(stateDir(), "basi.sock")
+	aktif := filepath.Join(stateDir(), "aktif.sock")
+	for _, p := range []string{basi, aktif} {
+		os.WriteFile(p, nil, 0o600)
+		os.Chtimes(p, past, past)
+	}
+	if err := writeState(State{Key: "uji", IPC: aktif}); err != nil {
+		t.Fatal(err)
+	}
+	cleanStaleSockets()
+	if _, err := os.Stat(basi); !os.IsNotExist(err) {
+		t.Fatal("socket basi harus dihapus")
+	}
+	if _, err := os.Stat(aktif); err != nil {
+		t.Fatal("socket milik sesi aktif tidak boleh dihapus")
+	}
+}
+
+func TestDefaultVoArgs(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("khusus Linux")
+	}
+	t.Setenv("DISPLAY", ":0")
+	if got := defaultVoArgs(nil); len(got) != 1 || got[0] != "--vo=xv,gpu" {
+		t.Fatalf("defaultVoArgs kosong = %v", got)
+	}
+	for _, o := range []string{"--vo=gpu", "--gpu-api=opengl", "--gpu-context=wayland"} {
+		if got := defaultVoArgs([]string{o}); got != nil {
+			t.Fatalf("mpv_opts %s harus menimpa default, dapat %v", o, got)
+		}
+	}
+	t.Setenv("DISPLAY", "")
+	if got := defaultVoArgs(nil); got != nil {
+		t.Fatalf("tanpa DISPLAY jangan pasang xv: %v", got)
 	}
 }

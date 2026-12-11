@@ -79,6 +79,29 @@ func removeStateIf(key, token string) {
 	}
 }
 
+// cleanStaleSockets: socket mpv tertinggal kalau runner mati mendadak. Yang masih
+// dirujuk state sesi aktif tidak disentuh.
+func cleanStaleSockets() {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	active := map[string]bool{}
+	for _, s := range allStates() {
+		if s.IPC != "" {
+			active[s.IPC] = true
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(stateDir(), "*.sock"))
+	for _, f := range files {
+		if active[f] {
+			continue
+		}
+		if fi, err := os.Stat(f); err == nil && time.Since(fi.ModTime()) > time.Hour {
+			os.Remove(f)
+		}
+	}
+}
+
 func allStates() []State {
 	files, _ := filepath.Glob(filepath.Join(stateDir(), "*.json"))
 	var out []State
@@ -522,6 +545,10 @@ func runPlayer(key, token string, delay int) {
 	lua, inputConf := writeAssets()
 
 	ipc := ipcPath(key, token)
+	cleanStaleSockets()
+	if runtime.GOOS != "windows" {
+		defer os.Remove(ipc) // mpv tidak selalu menghapus socket-nya saat keluar
+	}
 	env, x11 := mpvEnv()
 	args := []string{
 		"--no-terminal", "--ytdl=no", "--title=brainrot",
@@ -548,6 +575,9 @@ func runPlayer(key, token string, delay int) {
 		args = append(args, "--no-border")
 	}
 	args = append(args, platformMpvArgs(mpv)...)
+	if vo := defaultVoArgs(cfg.MpvOpts); len(vo) > 0 {
+		args = append(args, vo...)
+	}
 	args = append(args, cfg.MpvOpts...)
 
 	cmd := exec.Command(mpv, args...)
@@ -675,6 +705,23 @@ func writeAssets() (lua, inputConf string) {
 
 // platformMpvArgs: jangan curi fokus keyboard dari terminal agent.
 // --focus-on hanya ada di mpv baru, jadi dicek dulu (mpv menolak opsi yang tidak dikenal).
+// defaultVoArgs: mpv --vo=gpu memakai Vulkan (libplacebo). Di Linux dengan
+// XWayland itu memakan ~470 MB RAM dan 8x CPU dibanding XVideo untuk jendela
+// sekecil ini (pengukuran 300x533: 16% vs 2% satu core, 474 MB vs 109 MB).
+// "xv,gpu" = pakai XVideo dulu, tetap jatuh ke gpu kalau XVideo tidak ada.
+// Bisa ditimpa lewat mpv_opts (mis. --vo=gpu).
+func defaultVoArgs(user []string) []string {
+	if runtime.GOOS != "linux" || os.Getenv("DISPLAY") == "" {
+		return nil
+	}
+	for _, o := range user {
+		if strings.HasPrefix(o, "--vo") || strings.HasPrefix(o, "--gpu-api") || strings.HasPrefix(o, "--gpu-context") {
+			return nil
+		}
+	}
+	return []string{"--vo=xv,gpu"}
+}
+
 func platformMpvArgs(mpv string) []string {
 	var a []string
 	if out, err := exec.Command(mpv, "--list-options").Output(); err == nil && strings.Contains(string(out), "--focus-on") {
