@@ -161,7 +161,7 @@ mute = yes
 volume = 60                # 0-100
 max_minutes = 30
 max_cache_mb = 500
-max_height = 480
+max_height = 360
 local_dir =                # folder video sendiri (opsional)
 mpv_opts = --speed=1.2
 cookies_browser = auto     # auto | no | browser[:profil], mis. firefox:Profile 1

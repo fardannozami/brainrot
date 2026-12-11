@@ -43,7 +43,7 @@ volume = 60
 # jaga-jaga: jendela tutup sendiri setelah sekian menit
 max_minutes = 30
 max_cache_mb = 500
-max_height = 480
+max_height = 360
 # folder video lokal (opsional)
 local_dir =
 # opsi mpv tambahan, mis. --speed=1.2
@@ -72,7 +72,7 @@ func defaultConfig() Config {
 		Volume:      60,
 		MaxMinutes:  30,
 		MaxCacheMB:  500,
-		MaxHeight:   480,
+		MaxHeight:   360,
 		UpdateCheck: true,
 	}
 }

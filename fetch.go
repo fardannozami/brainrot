@@ -104,7 +104,7 @@ func fetchRunning() bool {
 // menonton; tanpa batas ini yt-dlp dijalankan untuk semua channel dan source
 // (proses Python yang berat) walau cache sudah penuh.
 func fetchTarget(cfg Config) int {
-	t := cfg.MaxCacheMB / 3 // ±3 MB per video 480p
+	t := cfg.MaxCacheMB / 3 // ±3 MB per video (perkiraan longgar; H.264 360p biasanya lebih kecil)
 	if t < minUnseen {
 		t = minUnseen
 	}
@@ -236,8 +236,8 @@ func download(ctx context.Context, ytdlp string, cfg Config, src string, max int
 
 // formatSort: urutan pilihan format yt-dlp. H.264 didahulukan karena decode software-nya
 // jauh lebih ringan daripada AV1 yang dipilih YouTube secara default (pengukuran 240p:
-// 5% vs 10% satu core). "res" memakai sisi terpendek, jadi max_height 480 pada shorts
-// vertikal menghasilkan 480x854; filter height<= sebelumnya membatasi sisi panjang
+// 5% vs 10% satu core). "res" memakai sisi terpendek, jadi max_height 360 (default) pada shorts
+// vertikal menghasilkan 360x640; filter height<= sebelumnya membatasi sisi panjang
 // sehingga yang terdownload hanya 240x426.
 func formatSort(maxHeight int) string {
 	return "vcodec:h264,res:" + strconv.Itoa(maxHeight) + ",acodec:m4a"
