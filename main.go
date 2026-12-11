@@ -51,6 +51,7 @@ const usage = `brainrot - nonton short video selama coding agent mikir
   uninstall [--purge]  copot hook (--purge: ikut hapus cache & config)
   doctor               cek dependency & setup
   fetch                download video ke cache
+  clear [--all]        hapus video & riwayat tontonan (--all: ikut archive, video lama bisa didownload ulang)
   play | toggle        buka/tutup jendela manual
   next | prev          ganti video
   mute | pause         toggle suara / pause
@@ -116,6 +117,8 @@ func run(cmd string, args []string) int {
 		setVolume(args)
 	case "fetch":
 		return fetchAll(loadConfig(), true)
+	case "clear":
+		return clearCache(args)
 	case "stats":
 		showStats()
 	case "doctor":

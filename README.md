@@ -128,6 +128,7 @@ brainrot mute | pause     toggle suara / pause
 brainrot volume 40        atur volume (bisa juga +10 / -10)
 brainrot toggle           buka/tutup manual
 brainrot fetch            download video sekarang
+brainrot clear            hapus video & riwayat tontonan (--all: ikut archive, video lama bisa didownload ulang)
 brainrot stats            berapa video yang kamu tonton hari ini
 brainrot doctor           cek setup
 brainrot version | -v     versi terpasang (sarankan update kalau ada)

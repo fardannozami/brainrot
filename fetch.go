@@ -22,19 +22,14 @@ func fetchAll(cfg Config, verbose bool) int {
 		return 1
 	}
 	os.MkdirAll(videosDir(), 0o755)
-	lock := filepath.Join(cacheDir(), "fetch.lock")
-	if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > 30*time.Minute {
-		os.Remove(lock) // lock basi dari fetch yang di-kill
-	}
-	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	if err != nil {
+	unlock, ok := lockFetch()
+	if !ok {
 		if verbose {
 			fmt.Println("fetch lain masih jalan")
 		}
 		return 0
 	}
-	f.Close()
-	defer os.Remove(lock)
+	defer unlock()
 
 	// Feed pribadi dulu; kalau tidak ada browser yang login, pakai source dari config/default.
 	spec, chans := personalChannels(ytdlp, cookieSpecs(cfg), verbose)
@@ -65,6 +60,75 @@ func fetchAll(cfg Config, verbose bool) int {
 	if verbose {
 		fmt.Printf("cache: %d video di %s\n", n, videosDir())
 	}
+	return 0
+}
+
+// lockFetch mengambil fetch.lock supaya hanya satu fetch (atau clear) yang jalan.
+func lockFetch() (unlock func(), ok bool) {
+	os.MkdirAll(cacheDir(), 0o755)
+	lock := filepath.Join(cacheDir(), "fetch.lock")
+	if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > 30*time.Minute {
+		os.Remove(lock) // lock basi dari fetch yang di-kill
+	}
+	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, false
+	}
+	f.Close()
+	return func() { os.Remove(lock) }, true
+}
+
+// clearCache menghapus video di cache beserta riwayat tontonannya. archive.txt tetap
+// disimpan supaya video yang sama tidak didownload ulang; --all ikut menghapusnya.
+// stats.log tidak disentuh.
+func clearCache(args []string) int {
+	all := false
+	for _, a := range args {
+		if a != "--all" {
+			fmt.Println("pakai: brainrot clear [--all]")
+			return 1
+		}
+		all = true
+	}
+	for _, s := range allStates() {
+		if s.active() {
+			fmt.Println("jendela brainrot masih terbuka; tutup dulu: brainrot toggle")
+			return 1
+		}
+	}
+	unlock, ok := lockFetch() // fetch tidak boleh menulis ke folder yang sedang dihapus
+	if !ok {
+		fmt.Println("fetch masih jalan; coba lagi setelah selesai")
+		return 1
+	}
+	defer unlock()
+
+	var freed int64
+	filepath.WalkDir(videosDir(), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil {
+			freed += fi.Size()
+		}
+		return nil
+	})
+	// last-fetch ikut dihapus supaya sesi agent berikutnya langsung fetch ulang.
+	targets := []string{videosDir(), filepath.Join(cacheDir(), "tmp"), seenLog(), filepath.Join(cacheDir(), "last-fetch")}
+	if all {
+		targets = append(targets, filepath.Join(cacheDir(), "archive.txt"))
+	}
+	for _, p := range targets {
+		if err := os.RemoveAll(p); err != nil {
+			fmt.Println("gagal menghapus:", err)
+			return 1
+		}
+	}
+	fmt.Printf("cache dibersihkan (%.1f MB)\n", float64(freed)/(1<<20))
+	if all {
+		fmt.Println("archive ikut dihapus: video lama bisa didownload ulang")
+	}
+	fmt.Println("isi ulang sekarang: brainrot fetch")
 	return 0
 }
 

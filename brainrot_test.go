@@ -289,3 +289,50 @@ func TestDefaultConfigMatchesTemplate(t *testing.T) {
 		t.Fatalf("template beda dari default:\ntemplate %+v\ndefault  %+v", c, d)
 	}
 }
+
+func TestClearCache(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	c := func(n string) string { return filepath.Join(cacheDir(), n) }
+	setup := func() {
+		os.MkdirAll(videosDir(), 0o755)
+		os.WriteFile(filepath.Join(videosDir(), "a.mp4"), []byte("x"), 0o644)
+		for _, n := range []string{"seen.log", "archive.txt", "stats.log", "last-fetch"} {
+			os.WriteFile(c(n), []byte("x\n"), 0o644)
+		}
+	}
+	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
+
+	setup()
+	if clearCache(nil) != 0 {
+		t.Fatal("clear gagal")
+	}
+	for _, p := range []string{videosDir(), seenLog(), c("last-fetch"), c("fetch.lock")} {
+		if exists(p) {
+			t.Fatalf("%s harus terhapus", p)
+		}
+	}
+	if !exists(c("archive.txt")) || !exists(c("stats.log")) {
+		t.Fatal("archive.txt dan stats.log harus tetap ada")
+	}
+
+	setup()
+	if clearCache([]string{"--all"}) != 0 || exists(c("archive.txt")) || !exists(c("stats.log")) {
+		t.Fatal("--all harus ikut menghapus archive.txt tapi tidak stats.log")
+	}
+
+	setup()
+	os.WriteFile(c("fetch.lock"), nil, 0o644)
+	if clearCache(nil) == 0 || !exists(filepath.Join(videosDir(), "a.mp4")) {
+		t.Fatal("clear harus menolak saat fetch masih jalan")
+	}
+	os.Remove(c("fetch.lock"))
+
+	if clearCache([]string{"--al"}) == 0 {
+		t.Fatal("flag tidak dikenal harus ditolak")
+	}
+
+	writeState(State{Key: "k", Token: "t", Created: time.Now().Unix()})
+	if clearCache(nil) == 0 || !exists(filepath.Join(videosDir(), "a.mp4")) {
+		t.Fatal("clear harus menolak saat jendela masih terbuka")
+	}
+}
