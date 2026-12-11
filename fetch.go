@@ -30,6 +30,7 @@ func fetchAll(cfg Config, verbose bool) int {
 		return 0
 	}
 	defer unlock()
+	touch(fetchTry())
 
 	// Feed pribadi dulu; kalau tidak ada browser yang login, pakai source dari config/default.
 	spec, chans := personalChannels(ytdlp, cookieSpecs(cfg), verbose)
@@ -51,6 +52,7 @@ func fetchAll(cfg Config, verbose bool) int {
 	for _, src := range sources {
 		download(ytdlp, cfg, src, 15, verbose)
 	}
+	dropSeen()
 	pruneCache(cfg.MaxCacheMB)
 	compactSeen(playlist(cfg))
 	n := len(playlist(Config{}))
@@ -63,11 +65,39 @@ func fetchAll(cfg Config, verbose bool) int {
 	return 0
 }
 
+const (
+	fetchLockStale = 30 * time.Minute // lock lebih tua dari ini dianggap sisa fetch yang di-kill
+	fetchRetryGap  = 5 * time.Minute  // jeda minimal antar fetch yang dipicu stok video habis
+)
+
+func fetchLock() string { return filepath.Join(cacheDir(), "fetch.lock") }
+func fetchTry() string  { return filepath.Join(cacheDir(), "fetch-try") }
+
+// fetchRunning: ada fetch yang sedang jalan.
+func fetchRunning() bool {
+	fi, err := os.Stat(fetchLock())
+	return err == nil && time.Since(fi.ModTime()) <= fetchLockStale
+}
+
+// maybeFetch memicu fetch di background saat stok video yang belum ditonton menipis,
+// paling sering tiap fetchRetryGap supaya tidak membanjiri YouTube (hook start bisa
+// datang tiap tool call).
+func maybeFetch() bool {
+	if fetchRunning() {
+		return false
+	}
+	if fi, err := os.Stat(fetchTry()); err == nil && time.Since(fi.ModTime()) < fetchRetryGap {
+		return false
+	}
+	touch(fetchTry())
+	return spawnDetached("fetch") == nil
+}
+
 // lockFetch mengambil fetch.lock supaya hanya satu fetch (atau clear) yang jalan.
 func lockFetch() (unlock func(), ok bool) {
 	os.MkdirAll(cacheDir(), 0o755)
-	lock := filepath.Join(cacheDir(), "fetch.lock")
-	if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > 30*time.Minute {
+	lock := fetchLock()
+	if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > fetchLockStale {
 		os.Remove(lock) // lock basi dari fetch yang di-kill
 	}
 	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
@@ -114,7 +144,7 @@ func clearCache(args []string) int {
 		return nil
 	})
 	// last-fetch ikut dihapus supaya sesi agent berikutnya langsung fetch ulang.
-	targets := []string{videosDir(), filepath.Join(cacheDir(), "tmp"), seenLog(), filepath.Join(cacheDir(), "last-fetch")}
+	targets := []string{videosDir(), filepath.Join(cacheDir(), "tmp"), seenLog(), filepath.Join(cacheDir(), "last-fetch"), fetchTry()}
 	if all {
 		targets = append(targets, filepath.Join(cacheDir(), "archive.txt"))
 	}

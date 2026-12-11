@@ -233,8 +233,13 @@ func toggle() {
 		fmt.Println("brainrot ditutup")
 		return
 	}
-	if len(playlist(loadConfig())) == 0 {
-		fmt.Println("Cache video masih kosong. Jalankan dulu: brainrot fetch")
+	if unseenCount(playlist(loadConfig())) == 0 {
+		fmt.Println("Belum ada video baru (yang sudah ditonton tidak diputar lagi).")
+		if maybeFetch() || fetchRunning() {
+			fmt.Println("Download berjalan di background, coba lagi sebentar lagi.")
+		} else {
+			fmt.Printf("Fetch baru saja dicoba; tunggu %s atau jalankan: brainrot fetch\n", fetchRetryGap)
+		}
 		return
 	}
 	hookStart("manual", 0)
@@ -352,11 +357,11 @@ func runPlayer(key, token string, delay int) {
 
 	cfg := loadConfig()
 	mpv, err := mpvPath()
-	list := orderPlaylist(playlist(cfg), readSeen())
+	list := unseenPlaylist(playlist(cfg), readSeen())
 	if err != nil || len(list) == 0 {
 		removeStateIf(key, token)
 		if len(list) == 0 {
-			spawnDetached("fetch") // cache kosong: isi diam-diam, jendela muncul di giliran berikutnya
+			maybeFetch() // stok habis: isi diam-diam, jendela muncul di giliran berikutnya
 		}
 		return
 	}
@@ -364,10 +369,13 @@ func runPlayer(key, token string, delay int) {
 	id := fileID(key)
 	m3u := filepath.Join(stateDir(), id+".m3u")
 	count := filepath.Join(stateDir(), id+".count")
+	idle := filepath.Join(stateDir(), id+".idle") // ada selama mpv kehabisan video
 	os.WriteFile(m3u, []byte(strings.Join(list, "\n")+"\n"), 0o644)
 	os.Remove(count)
+	os.Remove(idle)
 	defer os.Remove(m3u)
 	defer os.Remove(count)
+	defer os.Remove(idle)
 	lua, inputConf := writeAssets()
 
 	ipc := ipcPath(key, token)
@@ -376,7 +384,9 @@ func runPlayer(key, token string, delay int) {
 		"--no-terminal", "--ytdl=no", "--title=brainrot",
 		"--ontop", "--on-all-workspaces", "--keepaspect-window=no",
 		"--geometry=" + cfg.Window, "--force-window=yes",
-		"--loop-playlist=inf", "--keep-open=no",
+		// tanpa loop: video yang sudah ditonton tidak diulang. Saat playlist habis mpv
+		// menunggu (idle) sampai topUp menambahkan video baru hasil fetch.
+		"--idle=yes", "--keep-open=no",
 		"--mute=" + yesNo(cfg.Mute), "--volume=" + strconv.Itoa(cfg.Volume), "--osd-font-size=22",
 		"--input-ipc-server=" + ipc,
 		"--input-conf=" + inputConf,
@@ -384,6 +394,7 @@ func runPlayer(key, token string, delay int) {
 		// satu opsi per flag: --script-opts memisah dengan koma, path bisa mengandung koma
 		"--script-opts-append=brainrot-count=" + count,
 		"--script-opts-append=brainrot-seen=" + seenLog(),
+		"--script-opts-append=brainrot-idle=" + idle,
 		"--playlist=" + m3u,
 	}
 	if !x11 {
@@ -425,14 +436,24 @@ func runPlayer(key, token string, delay int) {
 	limit := time.Duration(cfg.MaxMinutes) * time.Minute
 	tick := time.NewTicker(400 * time.Millisecond)
 	defer tick.Stop()
+	refill := time.NewTicker(3 * time.Second)
+	defer refill.Stop()
+	queued := map[string]bool{}
+	for _, p := range list {
+		queued[p] = true
+	}
+	var fetched time.Time
+	exhausted := false
 loop:
 	for {
 		select {
 		case <-done:
 			break loop
+		case <-refill.C:
+			exhausted = !topUp(cfg, ipc, count, idle, queued, &fetched)
 		case <-tick.C:
 			expired := !s.Manual && cfg.MaxMinutes > 0 && time.Since(started) > limit
-			if expired || !stateValid(key, token) {
+			if expired || exhausted || !stateValid(key, token) {
 				ipcSend(ipc, "quit")
 				select {
 				case <-done:
@@ -447,6 +468,29 @@ loop:
 	n, _ := os.ReadFile(count)
 	recordStats(key, strings.TrimSpace(string(n)), time.Since(started))
 	removeStateIf(key, token)
+}
+
+// topUp menambahkan video yang baru selesai didownload (dan belum ditonton) ke playlist
+// mpv yang sedang tayang, lalu memicu fetch kalau stok menipis. Hasil false: mpv sudah
+// kehabisan video, tidak ada fetch yang ditunggu, dan tidak ada video baru, jadi
+// jendela ditutup (jendela hitam kosong lebih mengganggu daripada tidak ada jendela).
+func topUp(cfg Config, ipc, count, idle string, queued map[string]bool, fetched *time.Time) bool {
+	added := false
+	for _, p := range unseenPlaylist(playlist(cfg), readSeen()) {
+		if !queued[p] {
+			queued[p] = true
+			ipcSend(ipc, "loadfile", p, "append-play")
+			added = true
+		}
+	}
+	b, _ := os.ReadFile(count)
+	played, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	if len(queued)-played < minUnseen && maybeFetch() {
+		*fetched = time.Now()
+	}
+	_, err := os.Stat(idle)
+	// fetch yang baru dipicu butuh sebentar sebelum fetch.lock-nya terlihat
+	return added || err != nil || fetchRunning() || time.Since(*fetched) < 15*time.Second
 }
 
 func yesNo(b bool) string {

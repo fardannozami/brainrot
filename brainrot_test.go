@@ -208,19 +208,73 @@ func TestStopWaitsForSubagents(t *testing.T) {
 	}
 }
 
-func TestOrderPlaylistUnseenFirst(t *testing.T) {
-	list := []string{"a", "b", "c", "d", "e"}
-	seen := map[string]int{"a": 3, "c": 1, "e": 2}
-	got := orderPlaylist(list, seen)
-	if len(got) != 5 {
-		t.Fatalf("panjang salah: %v", got)
+func TestUnseenPlaylistNeverReplays(t *testing.T) {
+	got := unseenPlaylist([]string{"a", "b", "c", "d", "e"}, map[string]int{"a": 3, "c": 1, "e": 2})
+	if len(got) != 2 || got[0] == got[1] || (got[0] != "b" && got[0] != "d") || (got[1] != "b" && got[1] != "d") {
+		t.Fatalf("hanya video yang belum ditonton yang boleh masuk: %v", got)
 	}
-	fresh := map[string]bool{got[0]: true, got[1]: true}
-	if !fresh["b"] || !fresh["d"] {
-		t.Fatalf("video belum ditonton harus di depan: %v", got)
+	if got := unseenPlaylist([]string{"a"}, map[string]int{"a": 1}); len(got) != 0 {
+		t.Fatalf("semua sudah ditonton harus kosong: %v", got)
 	}
-	if got[2] != "c" || got[3] != "e" || got[4] != "a" {
-		t.Fatalf("video yang sudah ditonton harus urut paling lama dulu: %v", got)
+}
+
+func TestDropSeenKeepsLocalDir(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	local := t.TempDir()
+	os.MkdirAll(videosDir(), 0o755)
+	seenVid, newVid, localVid := filepath.Join(videosDir(), "s.mp4"), filepath.Join(videosDir(), "n.mp4"), filepath.Join(local, "l.mp4")
+	for _, p := range []string{seenVid, newVid, localVid} {
+		os.WriteFile(p, []byte("x"), 0o644)
+	}
+	os.WriteFile(seenLog(), []byte(seenVid+"\n"+localVid+"\n"), 0o644)
+	dropSeen()
+	if _, err := os.Stat(seenVid); err == nil {
+		t.Fatal("video download yang sudah ditonton harus dihapus")
+	}
+	for _, p := range []string{newVid, localVid} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s tidak boleh dihapus", p)
+		}
+	}
+}
+
+func TestMaybeFetchThrottled(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	touch(fetchTry())
+	if maybeFetch() {
+		t.Fatal("fetch baru saja dicoba: tidak boleh dipicu lagi")
+	}
+	os.Remove(fetchTry())
+	os.WriteFile(fetchLock(), nil, 0o644)
+	if maybeFetch() {
+		t.Fatal("fetch masih jalan: tidak boleh dipicu lagi")
+	}
+}
+
+func TestTopUp(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	os.MkdirAll(videosDir(), 0o755)
+	touch(fetchTry()) // jangan sampai test memicu fetch sungguhan
+	dir := t.TempDir()
+	ipc, count, idle := filepath.Join(dir, "x.sock"), filepath.Join(dir, "count"), filepath.Join(dir, "idle")
+	old, fresh, watched := filepath.Join(videosDir(), "old.mp4"), filepath.Join(videosDir(), "new.mp4"), filepath.Join(videosDir(), "w.mp4")
+	for _, p := range []string{old, fresh, watched} {
+		os.WriteFile(p, []byte("x"), 0o644)
+	}
+	os.WriteFile(seenLog(), []byte(watched+"\n"), 0o644)
+	queued := map[string]bool{old: true}
+	var fetched time.Time
+
+	if !topUp(Config{}, ipc, count, idle, queued, &fetched) || !queued[fresh] || queued[watched] {
+		t.Fatalf("video baru harus ditambahkan, yang sudah ditonton tidak: %v", queued)
+	}
+	os.WriteFile(idle, nil, 0o644)
+	if topUp(Config{}, ipc, count, idle, queued, &fetched) {
+		t.Fatal("stok habis, tidak ada fetch, tidak ada video baru: jendela harus ditutup")
+	}
+	os.WriteFile(fetchLock(), nil, 0o644)
+	if !topUp(Config{}, ipc, count, idle, queued, &fetched) {
+		t.Fatal("fetch masih jalan: jendela harus menunggu")
 	}
 }
 

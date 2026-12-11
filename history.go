@@ -29,20 +29,29 @@ func parseSeen(b []byte) map[string]int {
 	return seen
 }
 
-// orderPlaylist: video yang belum ditonton (diacak) di depan, lalu yang sudah
-// ditonton dari yang paling lama tidak diputar.
-func orderPlaylist(list []string, seen map[string]int) []string {
-	var fresh, old []string
+// unseenPlaylist: hanya video yang belum pernah ditonton, diacak. Video yang sudah
+// ditonton tidak pernah diputar lagi, seperti scroll feed sungguhan.
+func unseenPlaylist(list []string, seen map[string]int) []string {
+	var out []string
 	for _, p := range list {
 		if seen[p] == 0 {
-			fresh = append(fresh, p)
-		} else {
-			old = append(old, p)
+			out = append(out, p)
 		}
 	}
-	rand.Shuffle(len(fresh), func(i, j int) { fresh[i], fresh[j] = fresh[j], fresh[i] })
-	sort.SliceStable(old, func(i, j int) bool { return seen[old[i]] < seen[old[j]] })
-	return append(fresh, old...)
+	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	return out
+}
+
+// dropSeen menghapus video download yang sudah ditonton: tidak akan diputar lagi, dan
+// archive.txt mencegahnya didownload ulang. Video di local_dir tidak disentuh.
+func dropSeen() {
+	seen := readSeen()
+	entries, _ := os.ReadDir(videosDir())
+	for _, e := range entries {
+		if p := filepath.Join(videosDir(), e.Name()); !e.IsDir() && seen[p] > 0 {
+			os.Remove(p)
+		}
+	}
 }
 
 // unseenCount: jumlah video di playlist yang belum pernah diputar.

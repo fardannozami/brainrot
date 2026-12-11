@@ -455,12 +455,12 @@ func doctor() int {
 			fmt.Printf("-     %-12s tidak terdeteksi\n", a.Name)
 		}
 	}
-	n := len(playlist(loadConfig()))
-	if n == 0 {
-		fmt.Println("MISS  cache kosong: jalankan brainrot fetch")
+	list := playlist(loadConfig())
+	if unseen := unseenCount(list); unseen == 0 {
+		fmt.Printf("MISS  tidak ada video yang belum ditonton (%d di cache): jalankan brainrot fetch\n", len(list))
 		code = 1
 	} else {
-		fmt.Printf("ok    cache %d video (%s)\n", n, videosDir())
+		fmt.Printf("ok    cache %d video belum ditonton (%s)\n", unseen, videosDir())
 	}
 	if specs := cookieSpecs(loadConfig()); len(specs) > 0 {
 		fmt.Printf("info  feed pribadi: cookies dicoba dari %s (+%d profil lain)\n", specs[0], len(specs)-1)
