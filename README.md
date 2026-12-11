@@ -32,6 +32,9 @@ Jendela short video kecil yang mengambang di pojok layar selama coding agent kam
    Versi tertentu: `curl -fsSL .../install.sh | BRAINROT_VERSION=v0.4.0 sh`
    (PowerShell: `$env:BRAINROT_VERSION = "v0.4.0"` sebelum `irm ... | iex`).
 
+   Tag rilis dicari lewat API GitHub. Kalau API sedang kena batas (60 request/jam
+   per IP), installer otomatis memakai redirect `releases/latest/download`.
+
    Atau lewat Go: `go install github.com/fardannozami/brainrot@latest && brainrot install`
 
 `brainrot install` mendeteksi agent yang terpasang dan menambahkan hook-nya. Hook lain tidak disentuh, dan file lama dibackup ke `<file>.bak`. Mau pilih sendiri? `brainrot install claude codex`.
@@ -59,6 +62,9 @@ Cek semuanya dengan `brainrot doctor`.
 - Hook selalu diam dan langsung exit 0. Proses player jalan terpisah, jadi agent tidak pernah menunggu.
 - Jaga-jaga kalau hook tutup tidak datang (misalnya kamu tekan Esc), jendela tutup sendiri setelah `max_minutes`. Kamu juga bisa menutupnya dengan `q`.
 - Saat sesi dimulai, cache video di-refresh di background paling sering sekali sehari.
+- Video yang belum ditonton diputar duluan. Kalau stoknya habis, favorit diputar ulang (tidak pernah memutar ulang video biasa).
+- Folder favorit (`favorites` di folder cache, mis. `~/.cache/brainrot/favorites`) tidak pernah disentuh `dropSeen`, `pruneCache`, atau `clear`.
+- Channel yang diblokir dicatat di `blocks.txt` (satu ID per baris) dan dipakai saat fetch berikutnya: videonya tidak didownload lagi, dan yang sudah ada di cache ikut dihapus. Hapus barisnya untuk membatalkan blokir.
 
 ## Struktur kode
 
@@ -120,6 +126,14 @@ Untuk mulai membaca kode, urutan yang paling mudah adalah `main.go` → `install
 
 Scroll di atas jendela untuk ganti video (satu gesture = satu video, tanpa pindah fokus). Setelah jendela diklik: `j`/`k` next/prev, `m` mute, `spasi` pause, `q` tutup.
 
+| Tombol | Fungsi |
+| --- | --- |
+| `o` | buka video ini di browser (`youtube.com/shorts/<id>`) |
+| `s` | simpan/buang favorit: file disalin ke folder favorit dan tidak ikut terhapus `dropSeen` |
+| `b` | tidak tertarik: blokir channel ini, video lain dari channel itu dibuang dari playlist |
+
+Judul dan channel muncul di OSD selama beberapa detik tiap video. Datanya ditanam `yt-dlp` (`--embed-metadata`), jadi video lama yang sudah ada di cache sebelum fitur ini mungkin belum punya judul.
+
 Dari terminal (di Claude Code bisa pakai `! brainrot next`):
 
 ```
@@ -128,8 +142,9 @@ brainrot mute | pause     toggle suara / pause
 brainrot volume 40        atur volume (bisa juga +10 / -10)
 brainrot toggle           buka/tutup manual
 brainrot fetch            download video sekarang
-brainrot clear            hapus video & riwayat tontonan (--all: ikut archive, video lama bisa didownload ulang)
+brainrot clear            hapus video & riwayat tontonan (--all: ikut archive, video lama bisa didownload ulang; favorit tidak dihapus)
 brainrot stats            berapa video yang kamu tonton hari ini
+brainrot stats --week     rangkuman 7 hari terakhir, per hari
 brainrot doctor           cek setup
 brainrot version | -v     versi terpasang (sarankan update kalau ada)
 brainrot uninstall        copot hook (--purge: ikut hapus cache & config)

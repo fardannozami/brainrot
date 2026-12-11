@@ -416,3 +416,114 @@ func TestSnoozeAfterUserClose(t *testing.T) {
 		t.Fatal("runner lama tidak boleh men-snooze sesi yang sudah di-start ulang")
 	}
 }
+
+func TestParseBlocks(t *testing.T) {
+	got := parseBlocks([]byte("# komentar\n\nUCabc_-123\nUCabc_-123\nUC two!\n"))
+	want := []string{"UCabc_-123", "UCtwo"}
+	if len(got) != len(want) {
+		t.Fatalf("parseBlocks = %v, mau %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("parseBlocks = %v, mau %v", got, want)
+		}
+	}
+}
+
+func TestChannelIDFromName(t *testing.T) {
+	cases := map[string]string{
+		"dQw4w9WgXcQ [UCabc_-].mp4": "UCabc_-",
+		"dQw4w9WgXcQ.mp4":           "",
+		"lokal [bukan channel].mov": "", // bukan satu ID utuh: jangan dianggap channel
+		"dQw4w9WgXcQ [NA].mp4":      "", // yt-dlp: channel_id tidak tersedia
+	}
+	for name, want := range cases {
+		if got := channelIDFromName(name); got != want {
+			t.Errorf("channelIDFromName(%q) = %q, mau %q", name, got, want)
+		}
+	}
+}
+
+func TestMatchFilterBlocks(t *testing.T) {
+	base := matchFilter(nil)
+	if strings.Contains(base, "channel_id") || !strings.Contains(base, "duration < 90") {
+		t.Fatalf("filter dasar salah: %q", base)
+	}
+	with := matchFilter([]string{"UCa", "UCb"})
+	if !strings.Contains(with, "& channel_id != UCa") || !strings.Contains(with, "& channel_id != UCb") {
+		t.Fatalf("channel diblokir tidak masuk filter: %q", with)
+	}
+}
+
+func TestFavQueue(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	src := filepath.Join(t.TempDir(), "dQw4w9WgXcQ [UCx].mp4")
+	if err := os.WriteFile(src, []byte("isi video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fav := filepath.Join(favoritesDir(), filepath.Base(src))
+
+	os.WriteFile(favQueueFile(), []byte("A\t"+src+"\n"), 0o644)
+	processFavQueue()
+	if b, err := os.ReadFile(fav); err != nil || string(b) != "isi video" {
+		t.Fatalf("favorit tidak tersimpan: %v %q", err, b)
+	}
+	if _, err := os.Stat(favQueueFile()); !os.IsNotExist(err) {
+		t.Fatal("antrean seharusnya sudah diproses")
+	}
+
+	os.WriteFile(favQueueFile(), []byte("D\t"+src+"\n"), 0o644)
+	processFavQueue()
+	if _, err := os.Stat(fav); !os.IsNotExist(err) {
+		t.Fatal("favorit tidak terhapus")
+	}
+}
+
+func TestSessionListFallsBackToFavorites(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	os.MkdirAll(favoritesDir(), 0o755)
+	os.MkdirAll(videosDir(), 0o755)
+	fav := filepath.Join(favoritesDir(), "dQw4w9WgXcQ [UCx].mp4")
+	os.WriteFile(fav, []byte("x"), 0o644)
+	os.WriteFile(seenLog(), []byte(fav+"\n"), 0o644)
+	got := sessionList(Config{})
+	if len(got) != 1 || got[0] != fav {
+		t.Fatalf("favorit harus diputar saat tidak ada video baru: %v", got)
+	}
+}
+
+func TestCachedPlaylistUpdates(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	os.MkdirAll(videosDir(), 0o755)
+	a := filepath.Join(videosDir(), "a.mp4")
+	os.WriteFile(a, []byte("x"), 0o644)
+	if got := cachedPlaylist(Config{}); len(got) != 1 {
+		t.Fatalf("playlist awal = %v", got)
+	}
+	b := filepath.Join(videosDir(), "b.mp4")
+	os.WriteFile(b, []byte("x"), 0o644)
+	if got := cachedPlaylist(Config{}); len(got) != 2 {
+		t.Fatalf("video baru tidak terdeteksi: %v", got)
+	}
+}
+
+func TestDropBlocked(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	os.MkdirAll(videosDir(), 0o755)
+	blocked := filepath.Join(videosDir(), "dQw4w9WgXcQ [UCblok].mp4")
+	kept := filepath.Join(videosDir(), "dQw4w9WgXcQ [UClain].mp4")
+	plain := filepath.Join(videosDir(), "lokal.mp4")
+	for _, p := range []string{blocked, kept, plain} {
+		os.WriteFile(p, []byte("x"), 0o644)
+	}
+	os.WriteFile(blocksFile(), []byte("# channel tidak tertarik\nUCblok\n"), 0o644)
+	dropBlocked()
+	if _, err := os.Stat(blocked); !os.IsNotExist(err) {
+		t.Fatal("video channel terblokir harus dihapus")
+	}
+	for _, p := range []string{kept, plain} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s tidak boleh dihapus", p)
+		}
+	}
+}

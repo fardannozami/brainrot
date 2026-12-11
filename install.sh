@@ -16,13 +16,20 @@ if [ -z "$tag" ]; then
   tag=$(curl -fsSL -H "Accept: application/vnd.github+json" https://api.github.com/repos/fardannozami/brainrot/releases/latest |
     sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
 fi
-case $tag in v*) ;; ?*) tag="v$tag" ;; esac
-case $tag in
-  v[0-9]*.[0-9]*.[0-9]*) ;;
-  *) echo "gagal menentukan versi rilis (${tag:-kosong}); coba lagi atau set BRAINROT_VERSION=vX.Y.Z" >&2; exit 1 ;;
-esac
-case $tag in *[!0-9A-Za-z.+-]*) echo "versi tidak valid: $tag" >&2; exit 1 ;; esac
-base="https://github.com/fardannozami/brainrot/releases/download/$tag"
+# API GitHub dibatasi 60 request/jam per IP. Kalau habis, pakai redirect
+# releases/latest/download yang tidak dihitung ke API; konsekuensinya redirect itu
+# bisa masih menunjuk rilis lama beberapa saat setelah rilis baru terbit.
+if [ -n "$tag" ]; then
+  case $tag in v*) ;; ?*) tag="v$tag" ;; esac
+  case $tag in
+    v[0-9]*.[0-9]*.[0-9]*) ;;
+    *) echo "gagal menentukan versi rilis (${tag:-kosong}); coba lagi atau set BRAINROT_VERSION=vX.Y.Z" >&2; exit 1 ;;
+  esac
+  case $tag in *[!0-9A-Za-z.+-]*) echo "versi tidak valid: $tag" >&2; exit 1 ;; esac
+  base="https://github.com/fardannozami/brainrot/releases/download/$tag"
+else
+  base="https://github.com/fardannozami/brainrot/releases/latest/download"
+fi
 curl -fsSL "$base/$archive" -o "$tmp/$archive"
 curl -fsSL "$base/checksums.txt" -o "$tmp/checksums.txt"
 
@@ -47,6 +54,6 @@ fi
 tar -xzf "$tmp/$archive" -C "$tmp"
 mv "$tmp/brainrot" "$dir/brainrot"
 chmod +x "$dir/brainrot"
-echo "brainrot $tag terpasang di $dir/brainrot"
+echo "brainrot ${tag:-terbaru} terpasang di $dir/brainrot"
 "$dir/brainrot" install
 case ":$PATH:" in *":$dir:"*) ;; *) echo "Tambahkan $dir ke PATH supaya bisa mengetik 'brainrot'." ;; esac

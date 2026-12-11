@@ -56,7 +56,7 @@ const usage = `brainrot - nonton short video selama coding agent mikir
   next | prev          ganti video
   mute | pause         toggle suara / pause
   volume <n|+n|-n>     atur volume jendela yang tayang (mis. 40, +10, -10)
-  stats                statistik hari ini
+  stats [--week]       statistik tontonan hari ini / 7 hari terakhir
   config               buat & tampilkan lokasi file config
   version | -v         tampilkan versi (cek update otomatis kalau ada versi baru)
 
@@ -121,7 +121,7 @@ func run(cmd string, args []string) int {
 	case "clear":
 		return clearCache(args)
 	case "stats":
-		showStats()
+		showStats(args)
 	case "doctor":
 		return doctor()
 	case "config":

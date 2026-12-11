@@ -9,14 +9,24 @@ $archiveName = "brainrot_windows_$arch.zip"
 # masih menunjuk rilis lama beberapa saat setelah rilis baru terbit.
 $tag = $env:BRAINROT_VERSION
 if (-not $tag) {
-  $tag = (Invoke-RestMethod -Headers @{ Accept = "application/vnd.github+json" } `
-    "https://api.github.com/repos/fardannozami/brainrot/releases/latest").tag_name
+  try {
+    $tag = (Invoke-RestMethod -Headers @{ Accept = "application/vnd.github+json" } `
+      "https://api.github.com/repos/fardannozami/brainrot/releases/latest").tag_name
+  } catch {
+    $tag = $null
+  }
 }
-if ($tag -and -not $tag.StartsWith("v")) { $tag = "v$tag" }
-if ($tag -notmatch '^v\d+\.\d+\.\d+[0-9A-Za-z.+-]*$') {
-  throw "gagal menentukan versi rilis ($tag); coba lagi atau set `$env:BRAINROT_VERSION = 'vX.Y.Z'"
+# API GitHub dibatasi 60 request/jam per IP. Kalau habis, pakai redirect
+# releases/latest/download yang tidak dihitung ke API; konsekuensinya redirect itu
+# bisa masih menunjuk rilis lama beberapa saat setelah rilis baru terbit.
+$base = "https://github.com/fardannozami/brainrot/releases/latest/download"
+if ($tag) {
+  if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
+  if ($tag -notmatch '^v\d+\.\d+\.\d+[0-9A-Za-z.+-]*$') {
+    throw "gagal menentukan versi rilis ($tag); coba lagi atau set `$env:BRAINROT_VERSION = 'vX.Y.Z'"
+  }
+  $base = "https://github.com/fardannozami/brainrot/releases/download/$tag"
 }
-$base = "https://github.com/fardannozami/brainrot/releases/download/$tag"
 $tempRoot = Join-Path $env:TEMP ("brainrot-" + [guid]::NewGuid().ToString("N"))
 $zip = Join-Path $tempRoot $archiveName
 $checksums = Join-Path $tempRoot "checksums.txt"
@@ -34,7 +44,8 @@ try {
   if ($expected -ne $actual) { throw "checksum release tidak cocok" }
 
   Expand-Archive $zip -DestinationPath $dir -Force
-  Write-Host "brainrot $tag terpasang di $dir"
+  $shown = if ($tag) { $tag } else { "terbaru" }
+  Write-Host "brainrot $shown terpasang di $dir"
 } finally {
   Remove-Item $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }

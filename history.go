@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Riwayat tontonan: script Lua menambahkan path tiap video yang diputar ke seen.log
@@ -29,6 +31,34 @@ func parseSeen(b []byte) map[string]int {
 	return seen
 }
 
+// seenCache: hasil parse seen.log, dipakai topUp yang jalan tiap 3 detik supaya file
+// riwayat tidak dibaca ulang terus-menerus.
+var seenCache struct {
+	mu    sync.Mutex
+	valid bool
+	mod   time.Time
+	size  int64
+	seen  map[string]int
+}
+
+// cachedSeen: seperti readSeen, tapi hanya mem-parse ulang kalau seen.log berubah.
+// Map yang dikembalikan hanya untuk dibaca dan dipakai bersama antar-pemanggil.
+func cachedSeen() map[string]int {
+	fi, err := os.Stat(seenLog())
+	if err != nil {
+		return map[string]int{}
+	}
+	seenCache.mu.Lock()
+	defer seenCache.mu.Unlock()
+	if seenCache.valid && seenCache.mod.Equal(fi.ModTime()) && seenCache.size == fi.Size() {
+		return seenCache.seen
+	}
+	b, _ := os.ReadFile(seenLog())
+	seenCache.valid, seenCache.mod, seenCache.size = true, fi.ModTime(), fi.Size()
+	seenCache.seen = parseSeen(b)
+	return seenCache.seen
+}
+
 // unseenPlaylist: hanya video yang belum pernah ditonton, diacak. Video yang sudah
 // ditonton tidak pernah diputar lagi, seperti scroll feed sungguhan.
 func unseenPlaylist(list []string, seen map[string]int) []string {
@@ -38,6 +68,12 @@ func unseenPlaylist(list []string, seen map[string]int) []string {
 			out = append(out, p)
 		}
 	}
+	return shuffleList(out)
+}
+
+// shuffleList: salinan list yang urutannya diacak.
+func shuffleList(list []string) []string {
+	out := append([]string(nil), list...)
 	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out
 }

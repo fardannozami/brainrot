@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -239,7 +240,7 @@ func toggle() {
 		fmt.Println("brainrot ditutup")
 		return
 	}
-	if unseenCount(playlist(loadConfig())) == 0 {
+	if unseenCount(playlist(loadConfig())) == 0 && len(favoritesList()) == 0 {
 		fmt.Println("Belum ada video baru (yang sudah ditonton tidak diputar lagi).")
 		if maybeFetch() || fetchRunning() {
 			fmt.Println("Download berjalan di background, coba lagi sebentar lagi.")
@@ -344,6 +345,141 @@ func ipcPath(key, token string) string {
 	return p
 }
 
+func favoritesDir() string { return filepath.Join(cacheDir(), "favorites") }
+func favQueueFile() string { return filepath.Join(cacheDir(), "favorites.queue") }
+func blocksFile() string   { return filepath.Join(cacheDir(), "blocks.txt") }
+
+// openerCmd: perintah pembuka browser yang dipakai script Lua (satu binary, argumen
+// URL ditambahkan di sana). Windows memakai "cmd" karena rundll32 butuh koma.
+func openerCmd() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "open"
+	case "windows":
+		return "cmd"
+	}
+	return "xdg-open"
+}
+
+func isVideoExt(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".mp4", ".webm", ".mkv", ".mov":
+		return true
+	}
+	return false
+}
+
+// favoritesList: video di folder favorit, tidak pernah dipangkas dropSeen/pruneCache.
+func favoritesList() []string {
+	var out []string
+	filepath.WalkDir(favoritesDir(), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && isVideoExt(p) {
+			out = append(out, p)
+		}
+		return nil
+	})
+	return out
+}
+
+// processFavQueue menjalankan permintaan dari script Lua: "A\t<path>" menyalin video ke
+// folder favorit (hardlink, jadi tidak makan disk), "D\t<path>" menghapusnya. File
+// antrean di-rename dulu supaya dua jendela tidak memproses baris yang sama.
+func processFavQueue() {
+	q := favQueueFile()
+	tmp := q + "." + strconv.Itoa(os.Getpid()) + ".tmp"
+	if os.Rename(q, tmp) != nil {
+		return
+	}
+	defer os.Remove(tmp)
+	b, err := os.ReadFile(tmp)
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		action, path, ok := strings.Cut(strings.TrimRight(line, "\r"), "\t")
+		if !ok || path == "" {
+			continue
+		}
+		dst := filepath.Join(favoritesDir(), filepath.Base(path))
+		switch action {
+		case "A":
+			if _, err := os.Stat(dst); err == nil {
+				continue
+			}
+			if os.MkdirAll(favoritesDir(), 0o755) != nil {
+				continue
+			}
+			if os.Link(path, dst) == nil {
+				continue
+			}
+			copyFile(path, dst) // filesystem tanpa hardlink (mis. FAT/exFAT)
+		case "D":
+			os.Remove(dst)
+		}
+	}
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(dst)
+		return err
+	}
+	return out.Close()
+}
+
+// sessionList: video baru dulu. Kalau stok baru habis, favorit diputar ulang sebagai
+// gantinya (favorit sudah ada di seen.log, jadi tidak akan masuk lewat unseenPlaylist).
+func sessionList(cfg Config) []string {
+	if list := unseenPlaylist(cachedPlaylist(cfg), cachedSeen()); len(list) > 0 {
+		return list
+	}
+	return shuffleList(favoritesList())
+}
+
+// playlistCache: topUp dipanggil tiap 3 detik, tapi folder video hanya perlu dipindai
+// ulang kalau isinya berubah (mtime folder berubah saat file ditambah/dihapus).
+var playlistCache struct {
+	mu    sync.Mutex
+	valid bool
+	video time.Time
+	local time.Time
+	files []string
+}
+
+func cachedPlaylist(cfg Config) []string {
+	video, _ := dirModTime(videosDir())
+	local, _ := dirModTime(cfg.LocalDir)
+	playlistCache.mu.Lock()
+	defer playlistCache.mu.Unlock()
+	if playlistCache.valid && playlistCache.video.Equal(video) && playlistCache.local.Equal(local) {
+		return playlistCache.files
+	}
+	playlistCache.valid, playlistCache.video, playlistCache.local = true, video, local
+	playlistCache.files = playlist(cfg)
+	return playlistCache.files
+}
+
+func dirModTime(dir string) (time.Time, bool) {
+	if dir == "" {
+		return time.Time{}, false
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return fi.ModTime(), true
+}
+
 // runPlayer berjalan sebagai proses detached: tunggu delay, buka mpv, lalu tutup
 // mpv begitu state hilang (hook stop) atau max_minutes habis.
 func runPlayer(key, token string, delay int) {
@@ -363,7 +499,8 @@ func runPlayer(key, token string, delay int) {
 
 	cfg := loadConfig()
 	mpv, err := mpvPath()
-	list := unseenPlaylist(playlist(cfg), readSeen())
+	processFavQueue() // permintaan favorit yang tertinggal dari sesi sebelumnya
+	list := sessionList(cfg)
 	if err != nil || len(list) == 0 {
 		removeStateIf(key, token)
 		if len(list) == 0 {
@@ -401,6 +538,10 @@ func runPlayer(key, token string, delay int) {
 		"--script-opts-append=brainrot-count=" + count,
 		"--script-opts-append=brainrot-seen=" + seenLog(),
 		"--script-opts-append=brainrot-idle=" + idle,
+		"--script-opts-append=brainrot-favdir=" + favoritesDir(),
+		"--script-opts-append=brainrot-favqueue=" + favQueueFile(),
+		"--script-opts-append=brainrot-blocks=" + blocksFile(),
+		"--script-opts-append=brainrot-opener=" + openerCmd(),
 		"--playlist=" + m3u,
 	}
 	if !x11 {
@@ -459,6 +600,7 @@ loop:
 		case <-refill.C:
 			exhausted = !topUp(cfg, ipc, count, idle, queued, &fetched)
 		case <-tick.C:
+			processFavQueue()
 			expired := !s.Manual && cfg.MaxMinutes > 0 && time.Since(started) > limit
 			if expired || exhausted || !stateValid(key, token) {
 				snooze = expired
@@ -496,7 +638,7 @@ func snoozeState(key, token string) {
 // jendela ditutup (jendela hitam kosong lebih mengganggu daripada tidak ada jendela).
 func topUp(cfg Config, ipc, count, idle string, queued map[string]bool, fetched *time.Time) bool {
 	added := false
-	for _, p := range unseenPlaylist(playlist(cfg), readSeen()) {
+	for _, p := range unseenPlaylist(cachedPlaylist(cfg), cachedSeen()) {
 		if !queued[p] {
 			queued[p] = true
 			ipcSend(ipc, "loadfile", p, "append-play")
@@ -570,11 +712,8 @@ func playlist(cfg Config) []string {
 			continue
 		}
 		filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-			if err == nil && !d.IsDir() {
-				switch strings.ToLower(filepath.Ext(p)) {
-				case ".mp4", ".webm", ".mkv", ".mov":
-					out = append(out, p)
-				}
+			if err == nil && !d.IsDir() && isVideoExt(p) {
+				out = append(out, p)
 			}
 			return nil
 		})

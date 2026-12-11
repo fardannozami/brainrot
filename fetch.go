@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -58,6 +60,7 @@ func fetchAll(cfg Config, verbose bool) int {
 		download(ctx, ytdlp, cfg, src, 15, verbose)
 	}
 	dropSeen()
+	dropBlocked()
 	pruneCache(cfg.MaxCacheMB)
 	compactSeen(playlist(cfg))
 	n := len(playlist(Config{}))
@@ -175,17 +178,88 @@ func download(ctx context.Context, ytdlp string, cfg Config, src string, max int
 	h := strconv.Itoa(cfg.MaxHeight)
 	cmd := exec.CommandContext(ctx, ytdlp, "--quiet", "--no-warnings",
 		"-f", "b[height<="+h+"][ext=mp4]/bv*[height<="+h+"]+ba/b[height<="+h+"]",
-		"--merge-output-format", "mp4", "--no-mtime", // pruneCache memakai mtime = waktu download
-		"--match-filter", "duration < 90 & !is_live & aspect_ratio <? 1",
+		"--merge-output-format", "mp4", "--embed-metadata", "--no-mtime", // no-mtime: pruneCache memakai mtime = waktu download
+		"--match-filter", matchFilter(readBlocks()),
 		"--download-archive", filepath.Join(cacheDir(), "archive.txt"),
 		"--max-downloads", strconv.Itoa(max),
 		"-P", "temp:"+filepath.Join(cacheDir(), "tmp"),
-		"-o", filepath.Join(videosDir(), "%(id)s.%(ext)s"),
+		// channel_id di nama file dipakai script Lua untuk memblokir channel dan
+		// --embed-metadata menulis judul/channel yang dibaca mpv untuk OSD.
+		"-o", filepath.Join(videosDir(), "%(id)s [%(channel_id|NA)s].%(ext)s"),
 		src)
 	if verbose {
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	}
 	cmd.Run() // --max-downloads keluar dengan kode 101; source gagal tidak menghentikan yang lain
+}
+
+// blocks.txt: channel yang tidak tertarik, satu ID per baris. Ditulis script Lua
+// (tombol b di jendela) dan dibaca saat fetch berikutnya.
+func readBlocks() []string {
+	b, _ := os.ReadFile(blocksFile())
+	return parseBlocks(b)
+}
+
+func parseBlocks(b []byte) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		id := strings.Map(func(r rune) rune {
+			if r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+				return r
+			}
+			return -1
+		}, line)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// matchFilter: filter yt-dlp; channel yang diblokir dilewati sebelum didownload.
+// Clause channel_id butuh info YouTube; source non-YouTube tanpa field itu ikut
+// tersaring saat ada blokir.
+func matchFilter(blocks []string) string {
+	f := "duration < 90 & !is_live & aspect_ratio <? 1"
+	for _, id := range blocks {
+		f += " & channel_id != " + id
+	}
+	return f
+}
+
+var channelIDPattern = regexp.MustCompile(`\[([A-Za-z0-9_-]+)\]`)
+
+// channelIDFromName: nama file download berformat "<id> [<channel_id>].<ext>".
+func channelIDFromName(name string) string {
+	if m := channelIDPattern.FindStringSubmatch(name); m != nil && m[1] != "NA" {
+		return m[1] // "NA" = yt-dlp tidak punya channel_id untuk video ini
+	}
+	return ""
+}
+
+// dropBlocked: buang video channel yang diblokir (termasuk yang sudah ada di cache).
+func dropBlocked() {
+	list := readBlocks()
+	if len(list) == 0 {
+		return
+	}
+	blocked := map[string]bool{}
+	for _, id := range list {
+		blocked[id] = true
+	}
+	entries, _ := os.ReadDir(videosDir())
+	for _, e := range entries {
+		if !e.IsDir() && blocked[channelIDFromName(e.Name())] {
+			os.Remove(filepath.Join(videosDir(), e.Name()))
+		}
+	}
 }
 
 // pruneCache menghapus video sampai ukuran cache di bawah batas: yang sudah ditonton
