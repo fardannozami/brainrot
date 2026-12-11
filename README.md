@@ -175,7 +175,7 @@ source = ytsearch20:funny cat shorts
 
 Baris `source` selalu ikut diunduh dan menggantikan channel default. Setelah mengubah source, jalankan `brainrot fetch`.
 
-**Hemat RAM/CPU.** mpv default memakai Vulkan (`--vo=gpu`), dan di Linux + XWayland itu bisa memakan ~470 MB RAM dengan CPU 8x lebih tinggi. brainrot karena itu memakai `--vo=xv,gpu` (XVideo dulu, fallback ke gpu): pengukuran di jendela 300x533 turun jadi ~110 MB dan ~2% CPU. Mau kembali ke Vulkan/hardware decode? Set `mpv_opts = --vo=gpu` (atau `--gpu-api=opengl`) di config; opsi `--vo`/`--gpu-api` dari `mpv_opts` selalu menang.
+**Hemat RAM/CPU.** mpv default memakai Vulkan (`--vo=gpu`), dan di Linux + XWayland itu bisa memakan ~470 MB RAM dengan CPU 8x lebih tinggi. brainrot karena itu memakai `--vo=xv,gpu` (XVideo dulu, fallback ke gpu): pengukuran di jendela 300x533 turun jadi ~110 MB dan ~2% CPU. Mau kembali ke Vulkan/hardware decode? Set `mpv_opts = --vo=gpu` (atau `--gpu-api=opengl`) di config; opsi `--vo`/`--gpu-api` dari `mpv_opts` selalu menang. Video didownload sebagai H.264 (bukan AV1/VP9 bawaan YouTube) karena decode software-nya paling ringan; `--hwdec` sengaja tidak diaktifkan karena di jendela sekecil ini malah menaikkan RAM ~3x tanpa menghemat CPU.
 
 **Fetch tidak rakus.** Satu fetch berhenti mencari begitu stok video cukup (target 60 video, lebih kecil kalau `max_cache_mb` kecil), jadi yt-dlp tidak dijalankan untuk semua channel padahal cache sudah penuh.
 

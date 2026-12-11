@@ -579,6 +579,12 @@ func TestCleanStaleSockets(t *testing.T) {
 	}
 }
 
+func TestFormatSort(t *testing.T) {
+	if got := formatSort(480); got != "vcodec:h264,res:480,acodec:m4a" {
+		t.Fatalf("formatSort(480) = %q", got)
+	}
+}
+
 func TestDefaultVoArgs(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("khusus Linux")

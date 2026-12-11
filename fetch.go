@@ -217,9 +217,8 @@ func download(ctx context.Context, ytdlp string, cfg Config, src string, max int
 	if verbose {
 		fmt.Println("fetch:", src)
 	}
-	h := strconv.Itoa(cfg.MaxHeight)
 	cmd := exec.CommandContext(ctx, ytdlp, "--quiet", "--no-warnings",
-		"-f", "b[height<="+h+"][ext=mp4]/bv*[height<="+h+"]+ba/b[height<="+h+"]",
+		"-f", "bv*+ba/b", "-S", formatSort(cfg.MaxHeight),
 		"--merge-output-format", "mp4", "--embed-metadata", "--no-mtime", // no-mtime: pruneCache memakai mtime = waktu download
 		"--match-filter", matchFilter(readBlocks()),
 		"--download-archive", filepath.Join(cacheDir(), "archive.txt"),
@@ -233,6 +232,15 @@ func download(ctx context.Context, ytdlp string, cfg Config, src string, max int
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	}
 	cmd.Run() // --max-downloads keluar dengan kode 101; source gagal tidak menghentikan yang lain
+}
+
+// formatSort: urutan pilihan format yt-dlp. H.264 didahulukan karena decode software-nya
+// jauh lebih ringan daripada AV1 yang dipilih YouTube secara default (pengukuran 240p:
+// 5% vs 10% satu core). "res" memakai sisi terpendek, jadi max_height 480 pada shorts
+// vertikal menghasilkan 480x854; filter height<= sebelumnya membatasi sisi panjang
+// sehingga yang terdownload hanya 240x426.
+func formatSort(maxHeight int) string {
+	return "vcodec:h264,res:" + strconv.Itoa(maxHeight) + ",acodec:m4a"
 }
 
 // blocks.txt: channel yang tidak tertarik, satu ID per baris. Ditulis script Lua
