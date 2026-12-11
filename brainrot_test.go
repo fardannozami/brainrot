@@ -253,6 +253,22 @@ func TestMaybeFetchThrottled(t *testing.T) {
 	}
 }
 
+func TestFetchLockDeadOwner(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	os.WriteFile(fetchLock(), []byte("999999999"), 0o644) // PID yang tidak ada
+	if fetchRunning() {
+		t.Fatal("lock dari proses yang sudah mati harus dianggap basi")
+	}
+	unlock, ok := lockFetch()
+	if !ok {
+		t.Fatal("lock basi harus bisa diambil alih")
+	}
+	if !fetchRunning() {
+		t.Fatal("lock milik proses ini harus terlihat jalan")
+	}
+	unlock()
+}
+
 func TestTopUp(t *testing.T) {
 	t.Setenv("BRAINROT_CACHE", t.TempDir())
 	os.MkdirAll(videosDir(), 0o755)

@@ -96,8 +96,24 @@ func fetchTry() string  { return filepath.Join(cacheDir(), "fetch-try") }
 
 // fetchRunning: ada fetch yang sedang jalan.
 func fetchRunning() bool {
-	fi, err := os.Stat(fetchLock())
-	return err == nil && time.Since(fi.ModTime()) <= fetchLockStale
+	_, err := os.Stat(fetchLock())
+	return err == nil && !lockStale(fetchLock())
+}
+
+// lockStale: lock sisa fetch yang sudah mati. fetch.lock berisi PID pemiliknya, jadi
+// fetch yang di-kill (Ctrl+C, binary diganti) tidak memblokir fetch berikutnya sampai
+// fetchLockStale lewat; lock tanpa PID tetap memakai batas umur.
+func lockStale(lock string) bool {
+	fi, err := os.Stat(lock)
+	if err != nil {
+		return false
+	}
+	if time.Since(fi.ModTime()) > fetchLockStale {
+		return true
+	}
+	b, _ := os.ReadFile(lock)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	return err == nil && !pidAlive(pid)
 }
 
 // fetchTarget: banyaknya video yang dicari per fetch. Cukup untuk belasan menit
@@ -147,13 +163,14 @@ func maybeFetch() bool {
 func lockFetch() (unlock func(), ok bool) {
 	os.MkdirAll(cacheDir(), 0o755)
 	lock := fetchLock()
-	if fi, err := os.Stat(lock); err == nil && time.Since(fi.ModTime()) > fetchLockStale {
+	if lockStale(lock) {
 		os.Remove(lock) // lock basi dari fetch yang di-kill
 	}
 	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return nil, false
 	}
+	f.WriteString(strconv.Itoa(os.Getpid()))
 	f.Close()
 	return func() { os.Remove(lock) }, true
 }
