@@ -601,6 +601,21 @@ func TestFormatSort(t *testing.T) {
 	}
 }
 
+func TestOpencodePluginTracksSubagents(t *testing.T) {
+	p := opencodePlugin()
+	for _, marker := range []string{
+		"const kids = new Map()",
+		"const parentDone = new Set()",
+		"addKid(root, id)",
+		"removeKid(root, id)",
+		`type === "session.idle" && isChild`,
+	} {
+		if !strings.Contains(p, marker) {
+			t.Fatalf("plugin opencode tidak mengandung %q", marker)
+		}
+	}
+}
+
 func TestDefaultVoArgs(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("khusus Linux")

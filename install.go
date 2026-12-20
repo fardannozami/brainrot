@@ -374,16 +374,33 @@ export default {
     run("warm")
     const dir = ctx.location?.directory
     const roots = new Map() // sessionID -> {root, dir}: subagent (child session) ikut jendela induknya
+    const kids = new Map() // rootID -> Set(childID) yang masih jalan
+    const parentDone = new Set() // rootID yang gilirannya selesai selagi child masih jalan
+    const addKid = (root, id) => {
+      let set = kids.get(root)
+      if (!set) kids.set(root, set = new Set())
+      set.add(id)
+    }
+    const removeKid = (root, id) => {
+      const set = kids.get(root)
+      if (set) {
+        set.delete(id)
+        if (!set.size) kids.delete(root)
+      }
+      return !kids.has(root)
+    }
     const info = async (id) => {
       if (roots.has(id)) return roots.get(id)
-      let res = { root: id, dir: undefined }
       try {
         const r = await ctx.session.get({ sessionID: id })
         const s = r?.data ?? r ?? {}
-        res = s.parentID ? { ...(await info(s.parentID)) } : { root: id, dir: s.location?.directory ?? s.directory }
+        if (s?.id === id) {
+          const res = s.parentID ? { ...(await info(s.parentID)) } : { root: id, dir: s.location?.directory ?? s.directory }
+          roots.set(id, res)
+          return res
+        }
       } catch {}
-      roots.set(id, res)
-      return res
+      return { root: id, dir: undefined }
     }
     const ctrl = new AbortController()
     ;(async () => {
@@ -401,9 +418,34 @@ export default {
               // Event stream berlaku untuk semua folder; tiap instance plugin hanya mengurus foldernya.
               const evDir = ev.location?.directory ?? s.dir
               if (dir && evDir && evDir !== dir) continue
-              // Subagent selesai bukan berarti agent utama selesai.
-              if (s.root !== id && type.startsWith("session.execution.") && !start) continue
-              run(start ? "start" : "stop", s.root)
+              const root = s.root
+              const isChild = root !== id
+              if (V2_START.has(type)) {
+                if (isChild) addKid(root, id)
+                else parentDone.delete(root)
+                run("start", root)
+                continue
+              }
+              // Minta izin/jawaban user selalu menutup; catatan child tidak dihapus.
+              if (type === "permission.asked" || type === "form.created") {
+                run("stop", root)
+                continue
+              }
+              // session.idle child bukan akhir giliran induk.
+              if (type === "session.idle" && isChild) continue
+              // Akhir giliran induk / akhir execution child: tunggu semua child selesai dulu.
+              if (isChild) {
+                const empty = removeKid(root, id)
+                if (empty && parentDone.has(root)) {
+                  parentDone.delete(root)
+                  run("stop", root)
+                }
+              } else if (kids.get(root)?.size) {
+                parentDone.add(root)
+              } else {
+                parentDone.delete(root)
+                run("stop", root)
+              }
             } catch {}
           }
         } catch {}
