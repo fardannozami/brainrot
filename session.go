@@ -121,25 +121,40 @@ func (s State) active() bool {
 	return pidAlive(s.RunnerPid)
 }
 
+// hookStdinWait: agent menulis JSON segera setelah hook dijalankan, jadi batas ini hanya
+// tercapai kalau stdin terbuka tapi memang tidak ada isinya (mis. shell milik agent).
+const hookStdinWait = 2 * time.Second
+
 // readHookInput membaca JSON yang dikirim agent lewat stdin. Tidak pernah memblokir
 // lebih dari sebentar, karena tidak semua pemanggil menutup stdin.
 func readHookInput() map[string]any {
-	fi, err := os.Stdin.Stat()
+	in, _ := readHookStdin(os.Stdin, hookStdinWait)
+	return in
+}
+
+// readHookStdin: empty = tidak ada data sama sekali (terminal, /dev/null, EOF, atau
+// stdin terbuka yang diam), artinya bukan panggilan hook.
+func readHookStdin(f *os.File, wait time.Duration) (in map[string]any, empty bool) {
+	fi, err := f.Stat()
 	if err != nil || fi.Mode()&os.ModeCharDevice != 0 {
-		return nil
+		return nil, true
 	}
-	ch := make(chan []byte, 1)
+	type result struct {
+		in    map[string]any
+		empty bool
+	}
+	ch := make(chan result, 1)
 	go func() {
-		b, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
-		ch <- b
+		var m map[string]any
+		// Decoder berhenti di akhir objek JSON, tidak menunggu stdin ditutup.
+		err := json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&m)
+		ch <- result{m, err == io.EOF}
 	}()
 	select {
-	case b := <-ch:
-		var m map[string]any
-		json.Unmarshal(b, &m)
-		return m
-	case <-time.After(300 * time.Millisecond):
-		return nil
+	case r := <-ch:
+		return r.in, r.empty
+	case <-time.After(wait):
+		return nil, true
 	}
 }
 

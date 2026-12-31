@@ -497,6 +497,13 @@ func doctor() int {
 			fmt.Printf("-     %-12s tidak terdeteksi\n", a.Name)
 		}
 	}
+	if until, off := pausedUntil(); off {
+		when := "tanpa batas waktu"
+		if !until.IsZero() {
+			when = "sampai " + until.Format("2006-01-02 15:04:05")
+		}
+		fmt.Printf("info  sedang dinonaktifkan %s (aktifkan: brainrot start)\n", when)
+	}
 	list := playlist(loadConfig())
 	if unseen := unseenCount(list); unseen == 0 {
 		fmt.Printf("MISS  tidak ada video yang belum ditonton (%d di cache): jalankan brainrot fetch\n", len(list))

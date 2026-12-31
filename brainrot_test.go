@@ -634,3 +634,79 @@ func TestDefaultVoArgs(t *testing.T) {
 		t.Fatalf("tanpa DISPLAY jangan pasang xv: %v", got)
 	}
 }
+
+func TestPauseResume(t *testing.T) {
+	t.Setenv("BRAINROT_CACHE", t.TempDir())
+	t.Setenv("COMMANDCODE_SESSION_ID", "")
+	if _, off := pausedUntil(); off {
+		t.Fatal("awalnya harus aktif")
+	}
+	writeState(State{Key: "a", Token: "t"})
+	if pauseAll(nil) != 0 {
+		t.Fatal("stop gagal")
+	}
+	if until, off := pausedUntil(); !off || !until.IsZero() {
+		t.Fatal("stop tanpa durasi harus tanpa batas waktu")
+	}
+	if _, ok := readState("a"); ok {
+		t.Fatal("stop harus menutup sesi yang berjalan")
+	}
+	resume()
+	if _, off := pausedUntil(); off {
+		t.Fatal("start harus mengaktifkan lagi")
+	}
+	if pauseAll([]string{"30"}) != 0 {
+		t.Fatal("stop 30 gagal")
+	}
+	if until, off := pausedUntil(); !off || time.Until(until) < 29*time.Minute || time.Until(until) > 30*time.Minute {
+		t.Fatalf("durasi salah: %v", until)
+	}
+	os.WriteFile(pauseFile(), []byte("1"), 0o644)
+	if _, off := pausedUntil(); off {
+		t.Fatal("harus aktif sendiri setelah durasi habis")
+	}
+	for _, bad := range []string{"x", "-5m", "0"} {
+		if pauseAll([]string{bad}) == 0 {
+			t.Errorf("durasi %q harus ditolak", bad)
+		}
+	}
+}
+
+func TestManualCall(t *testing.T) {
+	t.Setenv("COMMANDCODE_SESSION_ID", "")
+	if !manualCall(nil, true) || manualCall(nil, false) || manualCall([]string{"--session", "opencode-x"}, true) {
+		t.Fatal("panggilan hook dan manual tertukar")
+	}
+	t.Setenv("COMMANDCODE_SESSION_ID", "x")
+	if manualCall(nil, true) {
+		t.Fatal("hook Command Code dianggap manual")
+	}
+}
+
+func TestReadHookStdin(t *testing.T) {
+	for _, c := range []struct {
+		name, data string
+		closed     bool
+		empty      bool
+	}{
+		{"json tanpa EOF", `{"session_id":"a"}`, false, false},
+		{"json", `{"session_id":"a"}`, true, false},
+		{"EOF", "", true, true},
+		{"terbuka tapi diam", "", false, true},
+	} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.WriteString(c.data)
+		if c.closed {
+			w.Close()
+		}
+		in, empty := readHookStdin(r, 200*time.Millisecond)
+		if empty != c.empty || !empty && in["session_id"] != "a" {
+			t.Errorf("%s: in=%v empty=%v", c.name, in, empty)
+		}
+		w.Close()
+		r.Close()
+	}
+}

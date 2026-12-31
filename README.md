@@ -80,6 +80,7 @@ saat build.
 ├── session.go          # state sesi, lifecycle hook, runner mpv, IPC, playlist
 ├── fetch.go            # yt-dlp, feed pribadi, download, dan pruning cache
 ├── cookies.go          # pencarian profil browser dan cookies YouTube
+├── pause.go            # stop/start manual: nonaktifkan sementara
 ├── stats.go            # pencatatan dan tampilan statistik tontonan
 ├── proc_unix.go        # proses detached, PID, dan Unix socket untuk Unix
 ├── proc_windows.go     # implementasi proses/PID/IPC untuk Windows
@@ -141,6 +142,9 @@ brainrot next | prev      ganti video
 brainrot mute | pause     toggle suara / pause
 brainrot volume 40        atur volume (bisa juga +10 / -10)
 brainrot toggle           buka/tutup manual
+brainrot stop             nonaktifkan sementara di semua sesi, sampai brainrot start
+brainrot stop 30m         nonaktifkan selama 30 menit, lalu aktif lagi sendiri (mis. 90s, 2h; angka saja = menit)
+brainrot start            aktifkan lagi (sama dengan brainrot resume)
 brainrot fetch            download video sekarang
 brainrot clear            hapus video & riwayat tontonan (--all: ikut archive, video lama bisa didownload ulang; favorit tidak dihapus)
 brainrot stats            berapa video yang kamu tonton hari ini
@@ -149,6 +153,8 @@ brainrot doctor           cek setup
 brainrot version | -v     versi terpasang (sarankan update kalau ada)
 brainrot uninstall        copot hook (--purge: ikut hapus cache & config)
 ```
+
+`brainrot stop` menutup semua jendela dan membuat hook tidak membuka jendela baru; hook tidak dicopot, jadi agent tidak perlu di-restart. `brainrot toggle` tetap bisa membuka jendela secara manual. Status stop terlihat di `brainrot doctor`.
 
 ## Config
 

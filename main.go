@@ -52,6 +52,8 @@ const usage = `brainrot - nonton short video selama coding agent mikir
   doctor               cek dependency & setup
   fetch                download video ke cache
   clear [--all]        hapus video & riwayat tontonan (--all: ikut archive, video lama bisa didownload ulang)
+  stop [durasi]        nonaktifkan sementara (mis. 30m, 2h; tanpa durasi: sampai brainrot start)
+  start | resume       aktifkan lagi setelah stop
   play | toggle        buka/tutup jendela manual
   next | prev          ganti video
   mute | pause         toggle suara / pause
@@ -60,7 +62,7 @@ const usage = `brainrot - nonton short video selama coding agent mikir
   config               buat & tampilkan lokasi file config
   version | -v         tampilkan versi (cek update otomatis kalau ada versi baru)
 
-  start | stop | warm  dipakai hook (selalu diam, exit 0)
+  start, stop, dan warm juga dipakai hook (dari hook selalu diam, exit 0)
 `
 
 func main() {
@@ -91,18 +93,36 @@ func run(cmd string, args []string) int {
 	switch cmd {
 	// Perintah hook: tidak boleh print apa pun dan selalu exit 0, supaya agent tidak terganggu.
 	case "start":
-		in := readHookInput()
+		in, empty := readHookStdin(os.Stdin, hookStdinWait)
+		if manualCall(args, empty) {
+			resume()
+			return 0
+		}
+		if _, off := pausedUntil(); off {
+			return 0
+		}
 		ev, _ := in["hook_event_name"].(string)
 		hookStart(sessionKey(args, in), flagInt(args, "--delay", loadConfig().Delay), ev)
 	case "stop":
-		in := readHookInput()
+		// Dengan argumen durasi pasti dari user, tidak perlu melihat stdin.
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			return pauseAll(args)
+		}
+		in, empty := readHookStdin(os.Stdin, hookStdinWait)
+		if manualCall(args, empty) {
+			return pauseAll(nil)
+		}
 		hookStopEvent(sessionKey(args, in), in)
 	case "substart", "substop":
 		in := readHookInput()
 		trackSubagent(sessionKey(args, in), in, cmd == "substart")
 	case "warm":
 		readHookInput()
-		warm()
+		if _, off := pausedUntil(); !off {
+			warm()
+		}
+	case "resume":
+		resume()
 
 	case "play", "toggle":
 		toggle()
